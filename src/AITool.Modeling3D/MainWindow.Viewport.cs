@@ -638,6 +638,7 @@ public sealed partial class MainWindow
 
     private Vector3 SelectionCenter()
     {
+        if (_pivotWorldOrigin) return Vector3.Zero;
         if (_mode != ComponentMode.Object && ActiveObject is { } active)
         {
             var vertices = SelectedComponentVertices();
@@ -675,9 +676,9 @@ public sealed partial class MainWindow
         return result;
     }
 
-    private float GizmoLength(Camera cam) => cam.IsOrtho
+    private float GizmoLength(Camera cam) => _gizmoScale * (cam.IsOrtho
         ? (float)(1.0 / cam.OrthoScale * cam.Height * 0.18)
-        : (float)(_camDistance * 0.16);
+        : (float)(_camDistance * 0.16));
 
     private void AddGizmo(Camera cam, GpuRenderer.Batch overlayLines,
         GpuRenderer.Batch overlayTriangles)
@@ -1204,7 +1205,7 @@ public sealed partial class MainWindow
                 RenderViewport();
                 break;
             case DragKind.Transform:
-                if (_dragMoved) ApplyTransformDrag(point, ctrl);
+                if (_dragMoved) ApplyTransformDrag(point, ctrl || _snapEnabled);
                 break;
         }
         _dragLast = point;
@@ -1248,9 +1249,9 @@ public sealed partial class MainWindow
                 if (snap)
                 {
                     delta = new Vector3(
-                        SnapValue(delta.X, 0.25f),
-                        SnapValue(delta.Y, 0.25f),
-                        SnapValue(delta.Z, 0.25f));
+                        SnapValue(delta.X, _snapMove),
+                        SnapValue(delta.Y, _snapMove),
+                        SnapValue(delta.Z, _snapMove));
                 }
                 ApplyMove(delta);
                 break;
@@ -1258,14 +1259,14 @@ public sealed partial class MainWindow
             case Tool.Rotate:
             {
                 var angle = RotateDragAngle(point);
-                if (snap) angle = SnapValue(angle, 15f);
+                if (snap) angle = SnapValue(angle, _snapRotate);
                 ApplyRotate(angle);
                 break;
             }
             case Tool.Scale:
             {
                 var factor = ScaleDragFactor(point, totalDx, totalDy);
-                if (snap) factor = Math.Max(0.1f, SnapValue(factor, 0.1f));
+                if (snap) factor = Math.Max(0.01f, SnapValue(factor, _snapScale));
                 ApplyScale(factor);
                 break;
             }

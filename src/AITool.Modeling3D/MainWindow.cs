@@ -48,6 +48,14 @@ public sealed partial class MainWindow : Window
     private ComponentMode _mode = ComponentMode.Object;
     private ShadingMode _shading = ShadingMode.Material;
     private Axis _axisConstraint = Axis.None;
+    private bool _snapEnabled;
+    private float _snapMove = 0.25f;
+    private float _snapRotate = 15f;
+    private float _snapScale = 0.1f;
+    private bool _pivotWorldOrigin;
+    private float _gizmoScale = 1f;
+    private TextBlock? _toolSettingsLabel;
+    private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();
     private bool _showGrid = true;
     private bool _backfaceCulling;
 
@@ -171,6 +179,7 @@ public sealed partial class MainWindow : Window
         viewportHost.Children.Add(_viewportGrid);
         // Tools float over the left side of the viewport (Blender T-panel style).
         viewportHost.Children.Add(BuildToolbar());
+        viewportHost.Children.Add(BuildToolSettings());
         viewportHost.Children.Add(BuildCreateMenu());
         _polygonCountText = new TextBlock
         {
@@ -386,6 +395,204 @@ public sealed partial class MainWindow : Window
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
         };
+    }
+
+    // Tool settings panel on the right edge of the viewport, paired with
+    // the toolbox on the left edge.
+    private Border BuildToolSettings()
+    {
+        var panel = new StackPanel
+        {
+            Spacing = 4,
+            Padding = new Thickness(6),
+            Width = 150,
+        };
+        panel.Children.Add(new TextBlock { Text = "ツール設定", FontSize = 12 });
+        _toolSettingsLabel = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Colors.Orange),
+        };
+        panel.Children.Add(_toolSettingsLabel);
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "軸制限",
+            FontSize = 12,
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        var axisRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+        };
+        foreach (var (axis, label) in new[]
+                 {
+                     (Axis.None, "なし"), (Axis.X, "X"),
+                     (Axis.Y, "Y"), (Axis.Z, "Z"),
+                 })
+        {
+            var button = new ToggleButton
+            {
+                Content = label,
+                FontSize = 12,
+                MinWidth = 0,
+                Padding = new Thickness(7, 3, 7, 3),
+            };
+            var captured = axis;
+            button.Click += (_, _) =>
+            {
+                _axisConstraint = captured;
+                SyncToolSettings();
+                RenderViewport();
+                UpdateStatus();
+            };
+            _axisButtons[axis] = button;
+            axisRow.Children.Add(button);
+        }
+        panel.Children.Add(axisRow);
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "スナップ",
+            FontSize = 12,
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        var snapToggle = new ToggleSwitch
+        {
+            Header = "常時有効 (Ctrlでも可)",
+            FontSize = 12,
+            MinWidth = 0,
+        };
+        snapToggle.Toggled += (_, _) => _snapEnabled = snapToggle.IsOn;
+        panel.Children.Add(snapToggle);
+        panel.Children.Add(SnapRow("移動 (m)", _snapMove,
+            v => _snapMove = v));
+        panel.Children.Add(SnapRow("回転 (°)", _snapRotate,
+            v => _snapRotate = v));
+        panel.Children.Add(SnapRow("スケール", _snapScale,
+            v => _snapScale = v));
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "ピボット",
+            FontSize = 12,
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        var pivotCenter = new ToggleButton
+        {
+            Content = "選択中心",
+            FontSize = 12,
+            IsChecked = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        var pivotOrigin = new ToggleButton
+        {
+            Content = "ワールド原点",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+        };
+        pivotCenter.Click += (_, _) =>
+        {
+            _pivotWorldOrigin = false;
+            pivotCenter.IsChecked = true;
+            pivotOrigin.IsChecked = false;
+            RenderViewport();
+        };
+        pivotOrigin.Click += (_, _) =>
+        {
+            _pivotWorldOrigin = true;
+            pivotCenter.IsChecked = false;
+            pivotOrigin.IsChecked = true;
+            RenderViewport();
+        };
+        panel.Children.Add(pivotCenter);
+        panel.Children.Add(pivotOrigin);
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "ハンドルサイズ",
+            FontSize = 12,
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        var gizmoSlider = new Slider
+        {
+            Minimum = 0.5,
+            Maximum = 2.0,
+            StepFrequency = 0.1,
+            Value = 1.0,
+        };
+        gizmoSlider.ValueChanged += (_, e) =>
+        {
+            _gizmoScale = (float)e.NewValue;
+            RenderViewport();
+        };
+        panel.Children.Add(gizmoSlider);
+
+        return new Border
+        {
+            Background = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(215, 45, 45, 48)),
+            CornerRadius = new CornerRadius(6),
+            Margin = new Thickness(8, 42, 8, 8),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Child = new ScrollViewer
+            {
+                Content = panel,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
+        };
+    }
+
+    private StackPanel SnapRow(string label, float initial, Action<float> apply)
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+        };
+        row.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            Width = 62,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var box = new NumberBox
+        {
+            Value = initial,
+            FontSize = 12,
+            Width = 72,
+            MinWidth = 0,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
+        };
+        box.ValueChanged += (_, e) =>
+        {
+            if (!double.IsNaN(e.NewValue) && e.NewValue > 0)
+                apply((float)e.NewValue);
+        };
+        row.Children.Add(box);
+        return row;
+    }
+
+    private void SyncToolSettings()
+    {
+        if (_toolSettingsLabel != null)
+        {
+            _toolSettingsLabel.Text = _tool switch
+            {
+                Tool.Select => "選択 Q",
+                Tool.Move => "移動 W",
+                Tool.Rotate => "回転 E",
+                _ => "スケール R",
+            };
+        }
+        foreach (var (axis, button) in _axisButtons)
+            button.IsChecked = axis == _axisConstraint;
     }
 
     private (string Label, Action Action)[] MeshEditOperations() => new[]
@@ -964,6 +1171,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStatus(string? message = null)
     {
+        SyncToolSettings();
         if (_statusText == null) return;
         var modeLabel = _mode switch
         {
