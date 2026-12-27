@@ -608,8 +608,8 @@ public sealed partial class MainWindow : Window
         // mesh-edit operation but is treated like a tool here.
         _transformSettingsPanel = new StackPanel { Spacing = 4 };
         _bevelSettingsPanel = new StackPanel { Spacing = 4 };
-        _transformSettingsPanel.Children.Add(_transformSettingsPanel);
-        _transformSettingsPanel.Children.Add(_bevelSettingsPanel);
+        panel.Children.Add(_transformSettingsPanel);
+        panel.Children.Add(_bevelSettingsPanel);
 
         _transformSettingsPanel.Children.Add(new TextBlock
         {
