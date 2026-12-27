@@ -814,6 +814,24 @@ public sealed partial class MainWindow
         await dialog.ShowAsync();
     }
 
+    /// <summary>
+    /// Closing with unsaved changes asks first (save / discard /
+    /// cancel); the close proceeds only after confirmation.
+    /// </summary>
+    private async void OnAppWindowClosing(
+        Microsoft.UI.Windowing.AppWindow sender,
+        Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (_closeConfirmed || !_dirty) return;
+        args.Cancel = true;
+        if (await ConfirmDiscardIfDirtyAsync())
+        {
+            _closeConfirmed = true;
+            _uvWindow?.Close();
+            Close();
+        }
+    }
+
     private async Task<bool> ConfirmDiscardIfDirtyAsync()
     {
         if (!_dirty) return true;

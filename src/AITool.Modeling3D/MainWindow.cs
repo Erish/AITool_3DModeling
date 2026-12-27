@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
     private readonly History _history = new();
     private string? _filePath;
     private bool _dirty;
+    private bool _closeConfirmed;
 
     private Tool _tool = Tool.Select;
     private ComponentMode _mode = ComponentMode.Object;
@@ -130,6 +131,7 @@ public sealed partial class MainWindow : Window
     {
         Title = "AITool 3DModeling";
         AppWindow.Resize(new SizeInt32(1440, 900));
+        AppWindow.Closing += OnAppWindowClosing;
 
         // Starter scene: a cube on a ground plane, like Blender's default.
         var cube = Primitives.Cube("Cube");
