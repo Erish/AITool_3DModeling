@@ -2226,16 +2226,13 @@ public sealed partial class MainWindow
                 SetComponentMode(ComponentMode.Face);
                 break;
             case VirtualKey.Number4:
-                _shading = ShadingMode.Wireframe;
-                RenderViewport();
+                SetShading(ShadingMode.Wireframe);
                 break;
             case VirtualKey.Number5:
-                _shading = ShadingMode.Solid;
-                RenderViewport();
+                SetShading(ShadingMode.Solid);
                 break;
             case VirtualKey.Number6:
-                _shading = ShadingMode.Material;
-                RenderViewport();
+                SetShading(ShadingMode.Material);
                 break;
             case VirtualKey.X:
                 _axisConstraint = _axisConstraint == Axis.X ? Axis.None : Axis.X;

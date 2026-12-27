@@ -48,6 +48,17 @@ public sealed partial class MainWindow : Window
     private Tool _tool = Tool.Select;
     private ComponentMode _mode = ComponentMode.Object;
     private ShadingMode _shading = ShadingMode.Material;
+    private ComboBox? _shadingBox;
+
+    /// <summary>Sets shading and keeps the 表示 combo in sync.</summary>
+    private void SetShading(ShadingMode mode)
+    {
+        _shading = mode;
+        if (_shadingBox != null && _shadingBox.SelectedIndex != (int)mode)
+            _shadingBox.SelectedIndex = (int)mode;
+        RenderViewport();
+        UpdateStatus();
+    }
     private Axis _axisConstraint = Axis.None;
     private bool _snapEnabled;
     private float _snapMove = 0.25f;
@@ -288,18 +299,17 @@ public sealed partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0),
         });
-        var shadingBox = new ComboBox { FontSize = 12, MinWidth = 130 };
-        shadingBox.Items.Add("ワイヤーフレーム (4)");
-        shadingBox.Items.Add("ソリッド (5)");
-        shadingBox.Items.Add("マテリアル (6)");
-        shadingBox.SelectedIndex = 2;
-        shadingBox.SelectionChanged += (_, _) =>
+        _shadingBox = new ComboBox { FontSize = 12, MinWidth = 130 };
+        _shadingBox.Items.Add("ワイヤーフレーム (4)");
+        _shadingBox.Items.Add("ソリッド (5)");
+        _shadingBox.Items.Add("マテリアル (6)");
+        _shadingBox.SelectedIndex = (int)_shading;
+        _shadingBox.SelectionChanged += (_, _) =>
         {
-            _shading = (ShadingMode)Math.Max(0, shadingBox.SelectedIndex);
-            RenderViewport();
-            UpdateStatus();
+            var mode = (ShadingMode)Math.Max(0, _shadingBox.SelectedIndex);
+            if (mode != _shading) SetShading(mode);
         };
-        bar.Children.Add(shadingBox);
+        bar.Children.Add(_shadingBox);
 
         var gridToggle = new ToggleButton
         {

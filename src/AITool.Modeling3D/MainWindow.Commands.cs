@@ -91,18 +91,15 @@ public sealed partial class MainWindow
         view.Items.Add(new MenuFlyoutSeparator());
         view.Items.Add(MenuItem("ワイヤーフレーム (4)", () =>
         {
-            _shading = ShadingMode.Wireframe;
-            RenderViewport();
+            SetShading(ShadingMode.Wireframe);
         }));
         view.Items.Add(MenuItem("ソリッド (5)", () =>
         {
-            _shading = ShadingMode.Solid;
-            RenderViewport();
+            SetShading(ShadingMode.Solid);
         }));
         view.Items.Add(MenuItem("マテリアル (6)", () =>
         {
-            _shading = ShadingMode.Material;
-            RenderViewport();
+            SetShading(ShadingMode.Material);
         }));
         bar.Items.Add(view);
 
