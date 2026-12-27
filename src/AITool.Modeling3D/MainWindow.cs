@@ -518,7 +518,13 @@ public sealed partial class MainWindow : Window
                 HorizontalContentAlignment = HorizontalAlignment.Left,
             };
             var captured = action;
-            button.Click += (_, _) => captured();
+            var capturedLabel = label;
+            button.Click += (_, _) =>
+            {
+                _nextHistoryLabel = capturedLabel;
+                captured();
+                _nextHistoryLabel = null;
+            };
             bar.Children.Add(button);
         }
 
@@ -804,7 +810,13 @@ public sealed partial class MainWindow : Window
                 Icon = MenuIcon(icon),
             };
             var captured = action;
-            item.Click += (_, _) => captured();
+            var capturedLabel = label;
+            item.Click += (_, _) =>
+            {
+                _nextHistoryLabel = capturedLabel;
+                captured();
+                _nextHistoryLabel = null;
+            };
             meshFlyout.Items.Add(item);
         }
         meshButton.Flyout = meshFlyout;
@@ -825,8 +837,100 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private ListView _historyList = null!;
+    private Button _historyUndoButton = null!;
+    private Button _historyRedoButton = null!;
+
+    /// <summary>Left pane with pages like the right pane: outliner/history.</summary>
     private Grid BuildOutlinerPanel()
     {
+        _outliner = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Extended,
+            Background = Brush(43, 43, 43),
+        };
+        _outliner.SelectionChanged += OnOutlinerSelectionChanged;
+
+        _historyList = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Single,
+            IsItemClickEnabled = true,
+            Background = Brush(43, 43, 43),
+        };
+        _historyList.ItemClick += (_, e) =>
+        {
+            if (e.ClickedItem is ListViewItem { Tag: int index })
+                JumpHistory(index);
+        };
+        _historyUndoButton = new Button
+        {
+            Content = "元に戻す",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        _historyUndoButton.Click += (_, _) => Undo();
+        _historyRedoButton = new Button
+        {
+            Content = "やり直し",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        _historyRedoButton.Click += (_, _) => Redo();
+        var historyButtons = new Grid { ColumnSpacing = 4 };
+        historyButtons.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        historyButtons.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_historyUndoButton, 0);
+        Grid.SetColumn(_historyRedoButton, 1);
+        historyButtons.Children.Add(_historyUndoButton);
+        historyButtons.Children.Add(_historyRedoButton);
+        var historyPage = new Grid { RowSpacing = 6 };
+        historyPage.RowDefinitions.Add(new RowDefinition
+            { Height = GridLength.Auto });
+        historyPage.RowDefinitions.Add(new RowDefinition
+            { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(historyButtons, 0);
+        Grid.SetRow(_historyList, 1);
+        historyPage.Children.Add(historyButtons);
+        historyPage.Children.Add(_historyList);
+
+        var outlinerButton = new ToggleButton
+        {
+            Content = "アウトライナ",
+            FontSize = 12,
+            IsChecked = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var historyButton = new ToggleButton
+        {
+            Content = "ヒストリー",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        void ShowPage(int page)
+        {
+            _outliner.Visibility = page == 0
+                ? Visibility.Visible : Visibility.Collapsed;
+            historyPage.Visibility = page == 1
+                ? Visibility.Visible : Visibility.Collapsed;
+            outlinerButton.IsChecked = page == 0;
+            historyButton.IsChecked = page == 1;
+        }
+        outlinerButton.Click += (_, _) => ShowPage(0);
+        historyButton.Click += (_, _) => ShowPage(1);
+        historyPage.Visibility = Visibility.Collapsed;
+
+        var tabBar = new Grid { ColumnSpacing = 4 };
+        tabBar.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        tabBar.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(outlinerButton, 0);
+        Grid.SetColumn(historyButton, 1);
+        tabBar.Children.Add(outlinerButton);
+        tabBar.Children.Add(historyButton);
+
         var panel = new Grid
         {
             Background = Brush(51, 51, 51),
@@ -836,18 +940,53 @@ public sealed partial class MainWindow : Window
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition
             { Height = new GridLength(1, GridUnitType.Star) });
-        var header = new TextBlock { Text = "アウトライナ", FontSize = 13 };
-        Grid.SetRow(header, 0);
-        panel.Children.Add(header);
-        _outliner = new ListView
-        {
-            SelectionMode = ListViewSelectionMode.Extended,
-            Background = Brush(43, 43, 43),
-        };
-        _outliner.SelectionChanged += OnOutlinerSelectionChanged;
+        Grid.SetRow(tabBar, 0);
         Grid.SetRow(_outliner, 1);
+        Grid.SetRow(historyPage, 1);
+        panel.Children.Add(tabBar);
         panel.Children.Add(_outliner);
+        panel.Children.Add(historyPage);
         return panel;
+    }
+
+    private void RefreshHistory()
+    {
+        if (_historyList == null) return;
+        var entries = _history.Entries;
+        var current = _history.CurrentIndex;
+        _historyList.Items.Clear();
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var isCurrent = i == current;
+            var isFuture = i > current;
+            var text = new TextBlock
+            {
+                Text = $"{i}. {entries[i]}",
+                FontSize = 12,
+                Foreground = isCurrent
+                    ? Brush(255, 170, 60)
+                    : isFuture ? Brush(140, 140, 140) : Brush(230, 230, 230),
+            };
+            _historyList.Items.Add(new ListViewItem
+            {
+                Content = text,
+                Tag = i,
+                IsSelected = isCurrent,
+            });
+        }
+        _historyUndoButton.IsEnabled = _history.CanUndo;
+        _historyRedoButton.IsEnabled = _history.CanRedo;
+    }
+
+    private void JumpHistory(int index)
+    {
+        if (_history.JumpTo(_scene, index) is { } state)
+        {
+            _scene = state;
+            PruneSelection();
+            _dirty = true;
+            RefreshAll();
+        }
     }
 
     private static (string Label, string BaseName, Func<string, MeshObject> Factory)[]
@@ -1046,9 +1185,12 @@ public sealed partial class MainWindow : Window
 
     // ---------- state / refresh ----------
 
-    private void Execute(Action action)
+    private string? _nextHistoryLabel;
+
+    private void Execute(Action action, string label = "操作")
     {
-        _history.Push(_scene);
+        _history.Push(_scene, _nextHistoryLabel ?? label);
+        _nextHistoryLabel = null;
         action();
         _dirty = true;
         RefreshAll();
@@ -1057,6 +1199,7 @@ public sealed partial class MainWindow : Window
     private void RefreshAll()
     {
         RefreshOutliner();
+        RefreshHistory();
         RefreshProperties();
         RefreshUvEditor();
         UpdateToolButtons();

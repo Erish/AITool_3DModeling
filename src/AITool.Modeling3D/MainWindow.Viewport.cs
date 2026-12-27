@@ -1441,7 +1441,7 @@ public sealed partial class MainWindow
     {
         if (!_dragHistoryPushed && _dragSnapshot != null)
         {
-            _history.Push(_dragSnapshot);
+            _history.Push(_dragSnapshot, "トランスフォーム");
             _dragHistoryPushed = true;
             _dirty = true;
         }

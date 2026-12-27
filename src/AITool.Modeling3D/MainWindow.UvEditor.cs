@@ -854,7 +854,7 @@ public sealed partial class MainWindow
                 if (ActiveObject is not { } obj || obj.Locked) break;
                 if (!_uvDragHistoryPushed)
                 {
-                    _history.Push(_scene);
+                    _history.Push(_scene, "UV移動");
                     _uvDragHistoryPushed = true;
                 }
                 var delta = ScreenToUv(point) - ScreenToUv(_uvDragStart);
