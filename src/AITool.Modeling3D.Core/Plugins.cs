@@ -605,5 +605,14 @@ public sealed class PluginObject
         Inner.Modifiers.Add(new MirrorModifier { MirrorAxis = parsed });
     }
 
+    public void add_smooth(double factor = 0.5, int iterations = 1)
+    {
+        Inner.Modifiers.Add(new SmoothModifier
+        {
+            Factor = (float)factor,
+            Iterations = iterations,
+        });
+    }
+
     public override string ToString() => $"<PluginObject {Inner.Name}>";
 }

@@ -131,6 +131,11 @@ def _execute(api, cmd):
         obj = _find(api, cmd["name"])
         obj.add_mirror(_get(cmd, "axis", "X"))
         return _object_info(obj)
+    if action == "add_smooth":
+        obj = _find(api, _get(cmd, "name"))
+        obj.add_smooth(float(_get(cmd, "factor", 0.5)),
+                       int(_get(cmd, "iterations", 1)))
+        return _object_info(obj)
     if action == "materials":
         return [{"name": m.name, "color": list(m.color)}
                 for m in api.materials()]

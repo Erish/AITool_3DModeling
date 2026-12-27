@@ -224,6 +224,77 @@ public sealed class MirrorModifier : MeshModifier
     }
 }
 
+/// <summary>
+/// Smooth modifier (Blender's Smooth): Laplacian smoothing moving each
+/// vertex toward the average of its edge neighbors.
+/// </summary>
+public sealed class SmoothModifier : MeshModifier
+{
+    public SmoothModifier() => Name = "スムージング";
+
+    public override string TypeId => "smooth";
+
+    /// <summary>Smoothing strength per iteration (0..1).</summary>
+    public float Factor { get; set; } = 0.5f;
+
+    public int Iterations { get; set; } = 1;
+
+    public bool AxisX { get; set; } = true;
+    public bool AxisY { get; set; } = true;
+    public bool AxisZ { get; set; } = true;
+
+    public override MeshModifier Clone() => new SmoothModifier
+    {
+        Name = Name,
+        Enabled = Enabled,
+        Factor = Factor,
+        Iterations = Iterations,
+        AxisX = AxisX,
+        AxisY = AxisY,
+        AxisZ = AxisZ,
+    };
+
+    public override EvaluatedMesh Apply(EvaluatedMesh input)
+    {
+        var result = input.Clone();
+        var factor = Math.Clamp(Factor, 0f, 1f);
+        var iterations = Math.Clamp(Iterations, 0, 1000);
+        if (factor <= 0 || iterations == 0) return result;
+
+        var neighbors = new List<HashSet<int>>();
+        for (var i = 0; i < result.Vertices.Count; i++)
+            neighbors.Add(new HashSet<int>());
+        foreach (var (a, b) in result.GetEdges())
+        {
+            if (a < neighbors.Count && b < neighbors.Count)
+            {
+                neighbors[a].Add(b);
+                neighbors[b].Add(a);
+            }
+        }
+
+        for (var iteration = 0; iteration < iterations; iteration++)
+        {
+            var next = new List<Vector3>(result.Vertices);
+            for (var i = 0; i < result.Vertices.Count; i++)
+            {
+                if (neighbors[i].Count == 0) continue;
+                var average = Vector3.Zero;
+                foreach (var neighbor in neighbors[i])
+                    average += result.Vertices[neighbor];
+                average /= neighbors[i].Count;
+                var moved = Vector3.Lerp(result.Vertices[i], average, factor);
+                next[i] = new Vector3(
+                    AxisX ? moved.X : result.Vertices[i].X,
+                    AxisY ? moved.Y : result.Vertices[i].Y,
+                    AxisZ ? moved.Z : result.Vertices[i].Z);
+            }
+            result.Vertices = next;
+        }
+        return result;
+    }
+}
+
 public static class ModifierEvaluation
 {
     /// <summary>Evaluates the object's modifier stack over its base mesh.</summary>

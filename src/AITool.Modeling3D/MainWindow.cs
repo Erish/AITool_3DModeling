@@ -1503,6 +1503,18 @@ public sealed partial class MainWindow : Window
             Execute(() => obj.Modifiers.Add(new MirrorModifier()));
         };
         page3.Children.Add(addMirror);
+        var addSmooth = new Button
+        {
+            Content = "スムージングを追加",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        addSmooth.Click += (_, _) =>
+        {
+            if (ActiveObject is not { } obj || obj.Locked) return;
+            Execute(() => obj.Modifiers.Add(new SmoothModifier()));
+        };
+        page3.Children.Add(addSmooth);
         _modifierStack = new StackPanel { Spacing = 8 };
         page3.Children.Add(_modifierStack);
 
@@ -2270,6 +2282,113 @@ public sealed partial class MainWindow : Window
                     Execute(() => mirror.Merge = merge.IsOn);
                 };
                 card.Children.Add(merge);
+            }
+            if (modifier is SmoothModifier smooth)
+            {
+                var factorRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                };
+                factorRow.Children.Add(new TextBlock
+                {
+                    Text = "係数:",
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                var factorBox = new NumberBox
+                {
+                    Value = smooth.Factor,
+                    Minimum = 0,
+                    Maximum = 1,
+                    SmallChange = 0.05,
+                    SpinButtonPlacementMode =
+                        NumberBoxSpinButtonPlacementMode.Compact,
+                    Width = 110,
+                    FontSize = 12,
+                };
+                HideClearButton(factorBox);
+                factorBox.ValueChanged += (_, _) =>
+                {
+                    if (_refreshingPanel || double.IsNaN(factorBox.Value))
+                        return;
+                    var value = (float)factorBox.Value;
+                    Execute(() => smooth.Factor = value);
+                };
+                factorRow.Children.Add(factorBox);
+                card.Children.Add(factorRow);
+
+                var iterRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                };
+                iterRow.Children.Add(new TextBlock
+                {
+                    Text = "繰り返し:",
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                var iterBox = new NumberBox
+                {
+                    Value = smooth.Iterations,
+                    Minimum = 0,
+                    Maximum = 100,
+                    SmallChange = 1,
+                    SpinButtonPlacementMode =
+                        NumberBoxSpinButtonPlacementMode.Compact,
+                    Width = 110,
+                    FontSize = 12,
+                };
+                HideClearButton(iterBox);
+                iterBox.ValueChanged += (_, _) =>
+                {
+                    if (_refreshingPanel || double.IsNaN(iterBox.Value))
+                        return;
+                    var value = (int)Math.Round(iterBox.Value);
+                    Execute(() => smooth.Iterations = value);
+                };
+                iterRow.Children.Add(iterBox);
+                card.Children.Add(iterRow);
+
+                var axisRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                };
+                axisRow.Children.Add(new TextBlock
+                {
+                    Text = "軸:",
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                foreach (var (label, isOn) in new[]
+                         {
+                             ("X", smooth.AxisX),
+                             ("Y", smooth.AxisY),
+                             ("Z", smooth.AxisZ),
+                         })
+                {
+                    var axisButton = new ToggleButton
+                    {
+                        Content = label,
+                        FontSize = 12,
+                        IsChecked = isOn,
+                    };
+                    var captured = label;
+                    axisButton.Click += (_, _) =>
+                    {
+                        var on = axisButton.IsChecked == true;
+                        Execute(() =>
+                        {
+                            if (captured == "X") smooth.AxisX = on;
+                            else if (captured == "Y") smooth.AxisY = on;
+                            else smooth.AxisZ = on;
+                        });
+                    };
+                    axisRow.Children.Add(axisButton);
+                }
+                card.Children.Add(axisRow);
             }
 
             var actions = new StackPanel

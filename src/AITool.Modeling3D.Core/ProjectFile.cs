@@ -57,6 +57,11 @@ public static class ProjectFile
         public string Axis { get; set; } = "X";
         public bool Merge { get; set; } = true;
         public float MergeDistance { get; set; } = 0.001f;
+        public float Factor { get; set; } = 0.5f;
+        public int Iterations { get; set; } = 1;
+        public bool AxisX { get; set; } = true;
+        public bool AxisY { get; set; } = true;
+        public bool AxisZ { get; set; } = true;
     }
 
     private static readonly JsonSerializerOptions Options = new()
@@ -169,6 +174,17 @@ public static class ProjectFile
             Merge = mirror.Merge,
             MergeDistance = mirror.MergeDistance,
         },
+        SmoothModifier smooth => new ModifierDto
+        {
+            Type = smooth.TypeId,
+            Name = smooth.Name,
+            Enabled = smooth.Enabled,
+            Factor = smooth.Factor,
+            Iterations = smooth.Iterations,
+            AxisX = smooth.AxisX,
+            AxisY = smooth.AxisY,
+            AxisZ = smooth.AxisZ,
+        },
         _ => new ModifierDto
         {
             Type = modifier.TypeId,
@@ -187,6 +203,16 @@ public static class ProjectFile
                 ? axis : Axis.X,
             Merge = dto.Merge,
             MergeDistance = dto.MergeDistance,
+        },
+        "smooth" => new SmoothModifier
+        {
+            Name = string.IsNullOrEmpty(dto.Name) ? "スムージング" : dto.Name,
+            Enabled = dto.Enabled,
+            Factor = dto.Factor,
+            Iterations = dto.Iterations,
+            AxisX = dto.AxisX,
+            AxisY = dto.AxisY,
+            AxisZ = dto.AxisZ,
         },
         _ => null,
     };
