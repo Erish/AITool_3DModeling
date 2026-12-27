@@ -594,6 +594,18 @@ public sealed partial class MainWindow
             }
         }
 
+        if (_edgeOffsetMode && _edgeOffsetEdge is { } offsetEdge &&
+            ActiveObject is { } offsetObject)
+        {
+            var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
+            foreach (var (a, b) in MeshOps.EdgeOffsetPreview(
+                         offsetObject, offsetEdge, _edgeOffsetAmount))
+            {
+                AddOverlayLine(overlayLines, cam,
+                    offsetObject.TransformPoint(a),
+                    offsetObject.TransformPoint(b), previewColor);
+            }
+        }
         if (_boxSelecting && view == _dragView)
         {
             var white = new Vector4(1, 1, 1, 1);
@@ -1068,6 +1080,7 @@ public sealed partial class MainWindow
         BoxSelect,
         RingMenu,
         EdgeLoop,
+        EdgeOffset,
     }
 
     private DragKind _dragKind = DragKind.None;
@@ -1130,6 +1143,36 @@ public sealed partial class MainWindow
             }
             _dragKind = DragKind.EdgeLoop;
             _edgeLoopFraction = 0.5f;
+            pane.Overlay.CapturePointer(e.Pointer);
+            RenderViewport();
+            e.Handled = true;
+            return;
+        }
+        if (_edgeOffsetMode && !alt && properties.IsRightButtonPressed)
+        {
+            CancelEdgeOffset();
+            _dragKind = DragKind.None;
+            e.Handled = true;
+            return;
+        }
+        if (_edgeOffsetMode && !alt && properties.IsLeftButtonPressed)
+        {
+            if (_edgeOffsetEdge == null)
+            {
+                if (PickEdge(view, point) is { } picked)
+                {
+                    _edgeOffsetEdge = picked;
+                    _selectedEdges.Clear();
+                    _selectedEdges.Add(picked);
+                }
+                else
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            _dragKind = DragKind.EdgeOffset;
+            _edgeOffsetAmount = 0.2f;
             pane.Overlay.CapturePointer(e.Pointer);
             RenderViewport();
             e.Handled = true;
@@ -1200,6 +1243,24 @@ public sealed partial class MainWindow
         _edgeLoopFraction = (float)Math.Clamp(t, 0.01, 0.99);
         RenderViewport();
         UpdateStatus($"エッジループ位置: {_edgeLoopFraction:P0}（離すと確定、Escでキャンセル）");
+    }
+
+    /// <summary>
+    /// Sets the pending edge-offset amount from how far the cursor has
+    /// been dragged away from the selected edge (screen space).
+    /// </summary>
+    private void UpdateEdgeOffsetAmount(Point point)
+    {
+        if (_edgeOffsetEdge is not { } edge || ActiveObject is not { } obj) return;
+        var cam = PaneCamera(_dragView);
+        var a = Project(cam, obj.TransformPoint(obj.Vertices[edge.A]));
+        var b = Project(cam, obj.TransformPoint(obj.Vertices[edge.B]));
+        if (a is not { } pa || b is not { } pb) return;
+        var distance = PointSegmentDistance(point,
+            new Point(pa.X, pa.Y), new Point(pb.X, pb.Y));
+        _edgeOffsetAmount = (float)Math.Clamp(distance / 250.0, 0.01, 0.49);
+        RenderViewport();
+        UpdateStatus($"エッジオフセット量: {_edgeOffsetAmount:P0}（離すと確定、Escでキャンセル）");
     }
 
     private void BeginTransformDrag(ViewKind view, Point point)
@@ -1274,6 +1335,9 @@ public sealed partial class MainWindow
                 break;
             case DragKind.EdgeLoop:
                 if (_dragMoved) UpdateEdgeLoopFraction(point);
+                break;
+            case DragKind.EdgeOffset:
+                if (_dragMoved) UpdateEdgeOffsetAmount(point);
                 break;
         }
         _dragLast = point;
@@ -1653,6 +1717,9 @@ public sealed partial class MainWindow
                 break;
             case DragKind.EdgeLoop:
                 ConfirmEdgeLoop(_dragMoved ? _edgeLoopFraction : 0.5f);
+                break;
+            case DragKind.EdgeOffset:
+                ConfirmEdgeOffset(_dragMoved ? _edgeOffsetAmount : 0.2f);
                 break;
             case DragKind.RingMenu:
             {
@@ -2106,6 +2173,10 @@ public sealed partial class MainWindow
                 else if (_edgeLoopMode)
                 {
                     CancelEdgeLoop();
+                }
+                else if (_edgeOffsetMode)
+                {
+                    CancelEdgeOffset();
                 }
                 else if (_extrudeDragMode && _dragKind != DragKind.Transform)
                 {

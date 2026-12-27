@@ -60,6 +60,9 @@ public sealed partial class MainWindow : Window
     private bool _edgeLoopMode;
     private (int A, int B)? _edgeLoopEdge;
     private float _edgeLoopFraction = 0.5f;
+    private bool _edgeOffsetMode;
+    private (int A, int B)? _edgeOffsetEdge;
+    private float _edgeOffsetAmount = 0.2f;
     private TextBlock? _toolSettingsLabel;
     private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();
     private bool _showGrid = true;
@@ -606,7 +609,7 @@ public sealed partial class MainWindow : Window
         ("押し出し", (Action)StartExtrude),
         ("インセット", (Action)(() => _ = InsetAsync())),
         ("エッジループ", (Action)EdgeLoopActive),
-        ("エッジオフセット", (Action)(() => _ = EdgeOffsetAsync())),
+        ("エッジオフセット", (Action)EdgeOffsetActive),
         ("細分化", (Action)SubdivideActive),
         ("法線反転", (Action)FlipActive),
         ("三角化", (Action)TriangulateActive),

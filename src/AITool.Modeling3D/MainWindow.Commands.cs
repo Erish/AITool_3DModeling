@@ -57,7 +57,7 @@ public sealed partial class MainWindow
         var mesh = new MenuBarItem { Title = "メッシュ" };
         mesh.Items.Add(MenuItem("押し出し (選択フェース)", StartExtrude));
         mesh.Items.Add(MenuItem("エッジループ (選択エッジ)", EdgeLoopActive));
-        mesh.Items.Add(MenuItem("エッジオフセット (選択エッジ)", () => _ = EdgeOffsetAsync()));
+        mesh.Items.Add(MenuItem("エッジオフセット (選択エッジ)", EdgeOffsetActive));
         mesh.Items.Add(MenuItem("インセット (選択フェース)", () => _ = InsetAsync()));
         mesh.Items.Add(MenuItem("細分化", SubdivideActive));
         mesh.Items.Add(new MenuFlyoutSeparator());
@@ -403,23 +403,57 @@ public sealed partial class MainWindow
         UpdateStatus("エッジループをキャンセルしました。");
     }
 
-    private async Task EdgeOffsetAsync()
+    /// <summary>
+    /// Edge-offset placement mode: dragging away from the selected edge
+    /// widens the offset of the two new loops; releasing confirms. A plain
+    /// click uses the default amount. Esc cancels.
+    /// </summary>
+    private void EdgeOffsetActive()
     {
-        if (!EnsureEdgeSelection()) return;
-        var amount = await ShowNumberDialogAsync("エッジオフセット",
-            "オフセット量 (0〜0.49)", 0.2, 0.01, 0.49);
-        if (amount is not { } value || ActiveObject is not { } obj) return;
-        var edge = _selectedEdges.First();
+        if (ActiveLocked()) return;
+        if (ActiveObject == null)
+        {
+            _ = ShowMessageAsync("オブジェクトが選択されていません。");
+            return;
+        }
+        if (_mode != ComponentMode.Edge) SetComponentMode(ComponentMode.Edge);
+        _edgeOffsetMode = true;
+        _edgeOffsetEdge = _selectedEdges.Count > 0 ? _selectedEdges.First() : null;
+        _edgeOffsetAmount = 0.2f;
+        RenderViewport();
+        UpdateStatus(_edgeOffsetEdge != null
+            ? "エッジオフセット: ドラッグでオフセット量を指定、クリックで既定量 (20%)、Escでキャンセル"
+            : "エッジオフセット: エッジをクリック（既定量）またはドラッグ（量を指定）、Escでキャンセル");
+    }
+
+    private void ConfirmEdgeOffset(float amount)
+    {
+        _edgeOffsetMode = false;
+        if (ActiveObject is not { } obj || _edgeOffsetEdge is not { } edge)
+        {
+            _edgeOffsetEdge = null;
+            RefreshAll();
+            return;
+        }
+        _edgeOffsetEdge = null;
         var created = new List<(int A, int B)>();
         Execute(() =>
         {
-            created = MeshOps.OffsetEdgeLoop(obj, edge, (float)value);
+            created = MeshOps.OffsetEdgeLoop(obj, edge, amount);
             _selectedEdges.Clear();
             foreach (var e in created) _selectedEdges.Add(e);
         });
         UpdateStatus(created.Count > 0
-            ? $"エッジオフセットを作成しました（{created.Count}エッジ）。"
+            ? $"エッジオフセットを作成しました（{created.Count}エッジ、量 {amount:P0}）。"
             : "四角形フェースのストリップが見つかりませんでした。");
+    }
+
+    private void CancelEdgeOffset()
+    {
+        _edgeOffsetMode = false;
+        _edgeOffsetEdge = null;
+        RenderViewport();
+        UpdateStatus("エッジオフセットをキャンセルしました。");
     }
 
     private bool EnsureFaceSelection()

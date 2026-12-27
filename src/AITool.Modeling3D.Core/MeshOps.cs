@@ -271,6 +271,42 @@ public static class MeshOps
         return segments;
     }
 
+    /// <summary>
+    /// Preview segments (local space) for offset loops on both sides of
+    /// the loop through <paramref name="edge"/>, without modifying the mesh.
+    /// </summary>
+    public static List<(Vector3 A, Vector3 B)> EdgeOffsetPreview(MeshObject mesh,
+        (int A, int B) edge, float amount)
+    {
+        var segments = new List<(Vector3, Vector3)>();
+        var t = Math.Clamp(amount, 0.01f, 0.49f);
+        var normalized = NormalizeEdge(edge.A, edge.B);
+        foreach (var stripFace in CollectStrip(mesh, normalized))
+        {
+            var face = mesh.Faces[stripFace.FaceIndex];
+            var start = -1;
+            for (var i = 0; i < 4; i++)
+            {
+                if (NormalizeEdge(face[i], face[(i + 1) % 4]) == stripFace.Entry)
+                {
+                    start = i;
+                    break;
+                }
+            }
+            if (start < 0) continue;
+            var v0 = mesh.Vertices[face[start]];
+            var v1 = mesh.Vertices[face[(start + 1) % 4]];
+            var v2 = mesh.Vertices[face[(start + 2) % 4]];
+            var v3 = mesh.Vertices[face[(start + 3) % 4]];
+            var cuts = !stripFace.HasNext && stripFace.Opposite != normalized
+                ? new[] { t }
+                : new[] { t, 1f - t };
+            foreach (var cut in cuts)
+                segments.Add((v0 + (v3 - v0) * cut, v1 + (v2 - v1) * cut));
+        }
+        return segments;
+    }
+
     private static List<(int A, int B)> SplitStrip(MeshObject mesh,
         (int A, int B) edge, float[] fractions, bool offsetMode)
     {
