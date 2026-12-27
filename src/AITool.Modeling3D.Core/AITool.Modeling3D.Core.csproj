@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>AITool.Modeling3D.Core</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>Platform-independent 3D modeling core (scene, primitives, mesh operations, FBX import/export, history, project file) for AITool 3DModeling. Unity coordinate system (Y-up, left-handed).</Description>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,708 @@
+using System.Numerics;
+using AITool.Modeling3D.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+
+namespace AITool.Modeling3D;
+
+public sealed partial class MainWindow
+{
+    // ---------- menus ----------
+
+    private MenuBar BuildMenuBar()
+    {
+        var bar = new MenuBar();
+
+        var file = new MenuBarItem { Title = "ファイル" };
+        file.Items.Add(MenuItem("新規シーン (Ctrl+N)", () => _ = NewSceneAsync()));
+        file.Items.Add(MenuItem("開く... (Ctrl+O) [FBX / .ai3d]", () => _ = OpenAsync()));
+        file.Items.Add(MenuItem("FBXをインポート...", () => _ = ImportFbxAsync()));
+        file.Items.Add(new MenuFlyoutSeparator());
+        file.Items.Add(MenuItem("プロジェクトを保存 (Ctrl+S)",
+            () => _ = SaveProjectAsync(saveAs: false)));
+        file.Items.Add(MenuItem("プロジェクトを名前を付けて保存...",
+            () => _ = SaveProjectAsync(saveAs: true)));
+        file.Items.Add(new MenuFlyoutSeparator());
+        file.Items.Add(MenuItem("FBXを書き出し (バイナリ)...",
+            () => _ = ExportFbxAsync(binary: true)));
+        file.Items.Add(MenuItem("FBXを書き出し (ASCII)...",
+            () => _ = ExportFbxAsync(binary: false)));
+        file.Items.Add(new MenuFlyoutSeparator());
+        file.Items.Add(MenuItem("終了", Close));
+        bar.Items.Add(file);
+
+        var edit = new MenuBarItem { Title = "編集" };
+        edit.Items.Add(MenuItem("元に戻す (Ctrl+Z)", Undo));
+        edit.Items.Add(MenuItem("やり直し (Ctrl+Y)", Redo));
+        edit.Items.Add(new MenuFlyoutSeparator());
+        edit.Items.Add(MenuItem("複製 (Ctrl+D)", DuplicateSelected));
+        edit.Items.Add(MenuItem("削除 (Delete)", DeleteSelected));
+        edit.Items.Add(new MenuFlyoutSeparator());
+        edit.Items.Add(MenuItem("すべて選択", SelectAll));
+        edit.Items.Add(MenuItem("選択解除", DeselectAll));
+        bar.Items.Add(edit);
+
+        var create = new MenuBarItem { Title = "作成" };
+        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        {
+            var capturedName = baseName;
+            var capturedFactory = factory;
+            create.Items.Add(MenuItem(label,
+                () => AddPrimitive(capturedName, capturedFactory)));
+        }
+        bar.Items.Add(create);
+
+        var mesh = new MenuBarItem { Title = "メッシュ" };
+        mesh.Items.Add(MenuItem("押し出し (選択フェース)", () => _ = ExtrudeAsync()));
+        mesh.Items.Add(MenuItem("インセット (選択フェース)", () => _ = InsetAsync()));
+        mesh.Items.Add(MenuItem("細分化", SubdivideActive));
+        mesh.Items.Add(new MenuFlyoutSeparator());
+        mesh.Items.Add(MenuItem("法線を反転", FlipActive));
+        mesh.Items.Add(MenuItem("三角化", TriangulateActive));
+        mesh.Items.Add(MenuItem("頂点をマージ...", () => _ = MergeAsync()));
+        mesh.Items.Add(new MenuFlyoutSeparator());
+        mesh.Items.Add(MenuItem("ミラー X", () => MirrorActive(Axis.X)));
+        mesh.Items.Add(MenuItem("ミラー Y", () => MirrorActive(Axis.Y)));
+        mesh.Items.Add(MenuItem("ミラー Z", () => MirrorActive(Axis.Z)));
+        mesh.Items.Add(new MenuFlyoutSeparator());
+        mesh.Items.Add(MenuItem("選択フェースを分離", SeparateSelectedFaces));
+        mesh.Items.Add(MenuItem("選択オブジェクトを結合", CombineSelected));
+        mesh.Items.Add(MenuItem("原点を中心へ移動", CenterOriginActive));
+        mesh.Items.Add(new MenuFlyoutSeparator());
+        mesh.Items.Add(MenuItem("スムーズシェーディング", () => SetSmooth(true)));
+        mesh.Items.Add(MenuItem("フラットシェーディング", () => SetSmooth(false)));
+        bar.Items.Add(mesh);
+
+        var view = new MenuBarItem { Title = "表示" };
+        view.Items.Add(MenuItem("選択にフォーカス (F)", FrameSelection));
+        view.Items.Add(MenuItem("全体を表示 (A)", FrameAll));
+        view.Items.Add(new MenuFlyoutSeparator());
+        view.Items.Add(MenuItem("ワイヤーフレーム (4)", () =>
+        {
+            _shading = ShadingMode.Wireframe;
+            RenderViewport();
+        }));
+        view.Items.Add(MenuItem("ソリッド (5)", () =>
+        {
+            _shading = ShadingMode.Solid;
+            RenderViewport();
+        }));
+        view.Items.Add(MenuItem("マテリアル (6)", () =>
+        {
+            _shading = ShadingMode.Material;
+            RenderViewport();
+        }));
+        bar.Items.Add(view);
+
+        var help = new MenuBarItem { Title = "ヘルプ" };
+        help.Items.Add(MenuItem("操作ガイド (Maya式 / Unity座標)",
+            () => _ = ShowHelpAsync()));
+        bar.Items.Add(help);
+
+        return bar;
+    }
+
+    private static MenuFlyoutItem MenuItem(string text, Action action)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private MenuFlyout BuildViewportFlyout()
+    {
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(MenuItem("オブジェクトモード (F8)",
+            () => SetComponentMode(ComponentMode.Object)));
+        flyout.Items.Add(MenuItem("頂点モード (F9)",
+            () => SetComponentMode(ComponentMode.Vertex)));
+        flyout.Items.Add(MenuItem("エッジモード (F10)",
+            () => SetComponentMode(ComponentMode.Edge)));
+        flyout.Items.Add(MenuItem("フェースモード (F11)",
+            () => SetComponentMode(ComponentMode.Face)));
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        var create = new MenuFlyoutSubItem { Text = "作成" };
+        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        {
+            var capturedName = baseName;
+            var capturedFactory = factory;
+            create.Items.Add(MenuItem(label,
+                () => AddPrimitive(capturedName, capturedFactory)));
+        }
+        flyout.Items.Add(create);
+        flyout.Items.Add(MenuItem("押し出し", () => _ = ExtrudeAsync()));
+        flyout.Items.Add(MenuItem("インセット", () => _ = InsetAsync()));
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(MenuItem("選択にフォーカス (F)", FrameSelection));
+        flyout.Items.Add(MenuItem("複製 (Ctrl+D)", DuplicateSelected));
+        flyout.Items.Add(MenuItem("削除 (Delete)", DeleteSelected));
+        return flyout;
+    }
+
+    // ---------- scene commands ----------
+
+    private void AddPrimitive(string baseName, Func<string, MeshObject> factory)
+    {
+        var obj = factory(_scene.UniqueName(baseName));
+        var (min, max) = obj.BoundsWorld();
+        var center = (min + max) * 0.5f;
+        var desiredCenter = new Vector3(
+            _camTarget.X, baseName == "Plane" ? 0 : 0.5f, _camTarget.Z);
+        obj.Position += desiredCenter - center;
+        obj.Material = new MaterialDef
+        {
+            Name = $"{obj.Name}Material",
+            R = 0.75,
+            G = 0.75,
+            B = 0.78,
+        };
+        Execute(() =>
+        {
+            _scene.Objects.Add(obj);
+            SelectObject(obj.Id, additive: false);
+            _mode = ComponentMode.Object;
+        });
+    }
+
+    private void DuplicateSelected()
+    {
+        var sources = SelectedObjects;
+        if (sources.Count == 0) return;
+        Execute(() =>
+        {
+            _selectedObjects.Clear();
+            foreach (var source in sources)
+            {
+                var clone = source.Clone();
+                clone.Id = Guid.NewGuid();
+                clone.Name = _scene.UniqueName(source.Name);
+                clone.Position += new Vector3(0.5f, 0, 0);
+                _scene.Objects.Add(clone);
+                _selectedObjects.Add(clone.Id);
+                _activeObjectId = clone.Id;
+            }
+            ClearComponentSelection();
+        });
+    }
+
+    private void DeleteSelected()
+    {
+        switch (_mode)
+        {
+            case ComponentMode.Object:
+                if (_selectedObjects.Count == 0) return;
+                Execute(() =>
+                {
+                    _scene.Objects.RemoveAll(o => _selectedObjects.Contains(o.Id));
+                    _selectedObjects.Clear();
+                    _activeObjectId = null;
+                    ClearComponentSelection();
+                });
+                break;
+            case ComponentMode.Vertex:
+                if (ActiveObject is not { } vertexObject ||
+                    _selectedVertices.Count == 0) return;
+                Execute(() =>
+                {
+                    MeshOps.DeleteVertices(vertexObject, _selectedVertices);
+                    ClearComponentSelection();
+                });
+                break;
+            case ComponentMode.Edge:
+                if (ActiveObject is not { } edgeObject ||
+                    _selectedEdges.Count == 0) return;
+                Execute(() =>
+                {
+                    var faces = Enumerable.Range(0, edgeObject.Faces.Count)
+                        .Where(i =>
+                        {
+                            var face = edgeObject.Faces[i];
+                            return _selectedEdges.Any(edge =>
+                                face.Contains(edge.A) && face.Contains(edge.B));
+                        })
+                        .ToList();
+                    MeshOps.DeleteFaces(edgeObject, faces);
+                    ClearComponentSelection();
+                });
+                break;
+            case ComponentMode.Face:
+                if (ActiveObject is not { } faceObject ||
+                    _selectedFaces.Count == 0) return;
+                Execute(() =>
+                {
+                    MeshOps.DeleteFaces(faceObject, _selectedFaces);
+                    ClearComponentSelection();
+                });
+                break;
+        }
+    }
+
+    private void SelectAll()
+    {
+        switch (_mode)
+        {
+            case ComponentMode.Object:
+                foreach (var obj in _scene.Objects) _selectedObjects.Add(obj.Id);
+                _activeObjectId ??= _scene.Objects.FirstOrDefault()?.Id;
+                break;
+            case ComponentMode.Vertex:
+                if (ActiveObject is { } v)
+                    for (var i = 0; i < v.Vertices.Count; i++)
+                        _selectedVertices.Add(i);
+                break;
+            case ComponentMode.Edge:
+                if (ActiveObject is { } e)
+                    foreach (var edge in e.GetEdges()) _selectedEdges.Add(edge);
+                break;
+            case ComponentMode.Face:
+                if (ActiveObject is { } f)
+                    for (var i = 0; i < f.Faces.Count; i++)
+                        _selectedFaces.Add(i);
+                break;
+        }
+        RefreshAll();
+    }
+
+    private void DeselectAll()
+    {
+        _selectedObjects.Clear();
+        _activeObjectId = null;
+        ClearComponentSelection();
+        RefreshAll();
+    }
+
+    // ---------- mesh operations ----------
+
+    private async Task ExtrudeAsync()
+    {
+        if (!EnsureFaceSelection()) return;
+        var distance = await ShowNumberDialogAsync("押し出し", "距離 (m)",
+            0.25, -10, 10);
+        if (distance is not { } value || ActiveObject is not { } obj) return;
+        Execute(() =>
+        {
+            var caps = MeshOps.ExtrudeFaces(obj, _selectedFaces, (float)value);
+            _selectedFaces.Clear();
+            foreach (var cap in caps) _selectedFaces.Add(cap);
+        });
+    }
+
+    private async Task InsetAsync()
+    {
+        if (!EnsureFaceSelection()) return;
+        var amount = await ShowNumberDialogAsync("インセット", "量 (0〜0.95)",
+            0.25, 0.01, 0.95);
+        if (amount is not { } value || ActiveObject is not { } obj) return;
+        Execute(() =>
+        {
+            var inner = MeshOps.InsetFaces(obj, _selectedFaces, (float)value);
+            _selectedFaces.Clear();
+            foreach (var face in inner) _selectedFaces.Add(face);
+        });
+    }
+
+    private bool EnsureFaceSelection()
+    {
+        if (ActiveObject == null)
+        {
+            _ = ShowMessageAsync("オブジェクトが選択されていません。");
+            return false;
+        }
+        if (_mode != ComponentMode.Face || _selectedFaces.Count == 0)
+        {
+            SetComponentMode(ComponentMode.Face);
+            _ = ShowMessageAsync(
+                "フェースモードに切り替えました。押し出し/インセットするフェースを選択してください。");
+            return false;
+        }
+        return true;
+    }
+
+    private void SubdivideActive()
+    {
+        if (ActiveObject is not { } obj) return;
+        Execute(() =>
+        {
+            MeshOps.Subdivide(obj);
+            ClearComponentSelection();
+        });
+    }
+
+    private void FlipActive()
+    {
+        if (ActiveObject is not { } obj) return;
+        Execute(() => MeshOps.FlipNormals(obj));
+    }
+
+    private void TriangulateActive()
+    {
+        if (ActiveObject is not { } obj) return;
+        Execute(() =>
+        {
+            MeshOps.Triangulate(obj);
+            ClearComponentSelection();
+        });
+    }
+
+    private async Task MergeAsync()
+    {
+        if (ActiveObject is not { } obj) return;
+        var threshold = await ShowNumberDialogAsync("頂点をマージ",
+            "しきい値 (m)", 0.001, 0, 1);
+        if (threshold is not { } value) return;
+        var removed = 0;
+        Execute(() =>
+        {
+            removed = MeshOps.MergeByDistance(obj, (float)value);
+            ClearComponentSelection();
+        });
+        UpdateStatus($"頂点を {removed} 個マージしました。");
+    }
+
+    private void MirrorActive(Axis axis)
+    {
+        if (ActiveObject is not { } obj) return;
+        Execute(() => MeshOps.Mirror(obj, axis));
+    }
+
+    private void SeparateSelectedFaces()
+    {
+        if (ActiveObject is not { } obj || _selectedFaces.Count == 0)
+        {
+            _ = ShowMessageAsync("分離するフェースをフェースモードで選択してください。");
+            return;
+        }
+        Execute(() =>
+        {
+            var separated = MeshOps.SeparateFaces(obj, _selectedFaces,
+                _scene.UniqueName($"{obj.Name}Part"));
+            if (separated != null)
+            {
+                _scene.Objects.Add(separated);
+                SelectObject(separated.Id, additive: false);
+                _mode = ComponentMode.Object;
+            }
+        });
+    }
+
+    private void CombineSelected()
+    {
+        var objects = SelectedObjects;
+        if (objects.Count < 2)
+        {
+            _ = ShowMessageAsync("結合するオブジェクトを2つ以上選択してください。");
+            return;
+        }
+        Execute(() =>
+        {
+            var combined = MeshOps.Combine(objects,
+                _scene.UniqueName("Combined"));
+            _scene.Objects.RemoveAll(o => objects.Contains(o));
+            _scene.Objects.Add(combined);
+            SelectObject(combined.Id, additive: false);
+            _mode = ComponentMode.Object;
+        });
+    }
+
+    private void CenterOriginActive()
+    {
+        if (ActiveObject is not { } obj) return;
+        Execute(() => MeshOps.CenterOrigin(obj));
+    }
+
+    private void SetSmooth(bool smooth)
+    {
+        var objects = SelectedObjects;
+        if (objects.Count == 0) return;
+        Execute(() =>
+        {
+            foreach (var obj in objects) obj.SmoothShading = smooth;
+        });
+    }
+
+    // ---------- file IO ----------
+
+    private async Task NewSceneAsync()
+    {
+        if (!await ConfirmDiscardIfDirtyAsync()) return;
+        _scene = new SceneDocument();
+        _history.Clear();
+        _filePath = null;
+        _dirty = false;
+        _selectedObjects.Clear();
+        _activeObjectId = null;
+        ClearComponentSelection();
+        _mode = ComponentMode.Object;
+        RefreshAll();
+    }
+
+    private async Task OpenAsync()
+    {
+        if (!await ConfirmDiscardIfDirtyAsync()) return;
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+        };
+        picker.FileTypeFilter.Add(".fbx");
+        picker.FileTypeFilter.Add(ProjectFile.Extension);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHandle);
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        try
+        {
+            var scene = await LoadSceneFileAsync(file);
+            scene.Name = Path.GetFileNameWithoutExtension(file.Name);
+            ReplaceScene(scene, file.Path);
+            FrameAll();
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync($"開けませんでした。\n{ex.Message}");
+        }
+    }
+
+    private async Task ImportFbxAsync()
+    {
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+        };
+        picker.FileTypeFilter.Add(".fbx");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHandle);
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        try
+        {
+            var imported = await LoadSceneFileAsync(file);
+            Execute(() =>
+            {
+                _selectedObjects.Clear();
+                foreach (var obj in imported.Objects)
+                {
+                    obj.Id = Guid.NewGuid();
+                    obj.Name = _scene.UniqueName(obj.Name);
+                    _scene.Objects.Add(obj);
+                    _selectedObjects.Add(obj.Id);
+                    _activeObjectId = obj.Id;
+                }
+                _mode = ComponentMode.Object;
+                ClearComponentSelection();
+            });
+            UpdateStatus($"FBXをインポートしました: {imported.Objects.Count}オブジェクト");
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync($"インポートできませんでした。\n{ex.Message}");
+        }
+    }
+
+    private static async Task<SceneDocument> LoadSceneFileAsync(StorageFile file)
+    {
+        if (file.FileType.Equals(ProjectFile.Extension,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            var json = await FileIO.ReadTextAsync(file);
+            return ProjectFile.LoadFromString(json);
+        }
+        var buffer = await FileIO.ReadBufferAsync(file);
+        var bytes = new byte[buffer.Length];
+        using (var reader = Windows.Storage.Streams.DataReader.FromBuffer(buffer))
+        {
+            reader.ReadBytes(bytes);
+        }
+        return Fbx.Import(bytes);
+    }
+
+    private void ReplaceScene(SceneDocument scene, string path)
+    {
+        _scene = scene;
+        _history.Clear();
+        _filePath = path;
+        _dirty = false;
+        _selectedObjects.Clear();
+        ClearComponentSelection();
+        _mode = ComponentMode.Object;
+        if (_scene.Objects.Count > 0)
+        {
+            _selectedObjects.Add(_scene.Objects[0].Id);
+            _activeObjectId = _scene.Objects[0].Id;
+        }
+        else
+        {
+            _activeObjectId = null;
+        }
+        RefreshAll();
+    }
+
+    private async Task<bool> SaveProjectAsync(bool saveAs)
+    {
+        var path = _filePath;
+        if (saveAs || path == null ||
+            !path.EndsWith(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            var picker = new FileSavePicker
+            {
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+                SuggestedFileName = _scene.Name,
+            };
+            picker.FileTypeChoices.Add("AITool 3DModeling プロジェクト",
+                new List<string> { ProjectFile.Extension });
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHandle);
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return false;
+            path = file.Path;
+        }
+        try
+        {
+            var storageFile = await StorageFile.GetFileFromPathAsync(path)
+                .AsTask().ContinueWith(task =>
+                    task.IsCompletedSuccessfully ? task.Result : null);
+            var json = ProjectFile.SaveToString(_scene);
+            if (storageFile != null)
+                await FileIO.WriteTextAsync(storageFile, json);
+            else
+                await File.WriteAllTextAsync(path, json);
+            _filePath = path;
+            _dirty = false;
+            UpdateTitle();
+            UpdateStatus($"プロジェクトを保存しました: {Path.GetFileName(path)}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync($"保存できませんでした。\n{ex.Message}");
+            return false;
+        }
+    }
+
+    private async Task ExportFbxAsync(bool binary)
+    {
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = _scene.Name,
+        };
+        picker.FileTypeChoices.Add(
+            binary ? "FBX (バイナリ)" : "FBX (ASCII)",
+            new List<string> { ".fbx" });
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHandle);
+        var file = await picker.PickSaveFileAsync();
+        if (file == null) return;
+        try
+        {
+            if (binary)
+            {
+                var bytes = Fbx.ExportBinary(_scene);
+                var buffer = Windows.Security.Cryptography.CryptographicBuffer
+                    .CreateFromByteArray(bytes);
+                await FileIO.WriteBufferAsync(file, buffer);
+            }
+            else
+            {
+                await FileIO.WriteTextAsync(file, Fbx.ExportAscii(_scene));
+            }
+            UpdateStatus($"FBXを書き出しました: {file.Name}" +
+                         $" ({(binary ? "バイナリ" : "ASCII")}, Unity座標→FBX軸変換済み)");
+        }
+        catch (Exception ex)
+        {
+            await ShowMessageAsync($"書き出せませんでした。\n{ex.Message}");
+        }
+    }
+
+    // ---------- dialogs ----------
+
+    private async Task ShowMessageAsync(string message)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "AITool 3DModeling",
+            Content = message,
+            CloseButtonText = "OK",
+            XamlRoot = _root.XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
+
+    private async Task<bool> ConfirmDiscardIfDirtyAsync()
+    {
+        if (!_dirty) return true;
+        var dialog = new ContentDialog
+        {
+            Title = "未保存の変更があります",
+            Content = "現在のシーンの変更をプロジェクトに保存しますか？",
+            PrimaryButtonText = "保存する",
+            SecondaryButtonText = "保存しない",
+            CloseButtonText = "キャンセル",
+            XamlRoot = _root.XamlRoot,
+        };
+        var result = await dialog.ShowAsync();
+        return result switch
+        {
+            ContentDialogResult.Primary => await SaveProjectAsync(saveAs: false),
+            ContentDialogResult.Secondary => true,
+            _ => false,
+        };
+    }
+
+    private async Task<double?> ShowNumberDialogAsync(string title, string header,
+        double defaultValue, double minimum, double maximum)
+    {
+        var box = new NumberBox
+        {
+            Header = header,
+            Value = defaultValue,
+            Minimum = minimum,
+            Maximum = maximum,
+            SmallChange = 0.05,
+        };
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = box,
+            PrimaryButtonText = "実行",
+            CloseButtonText = "キャンセル",
+            XamlRoot = _root.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        return double.IsNaN(box.Value) ? null : box.Value;
+    }
+
+    private async Task ShowHelpAsync()
+    {
+        var text = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            Text =
+                "■ 操作系統: Maya式\n" +
+                "Alt+左ドラッグ: 回転 (タンブル) / Alt+中ドラッグ: パン (トラック) / " +
+                "Alt+右ドラッグ・ホイール: ズーム (ドリー)\n" +
+                "Q: 選択 / W: 移動 / E: 回転 / R: スケール\n" +
+                "F: 選択にフォーカス / A: 全体表示\n" +
+                "F8: オブジェクト / F9: 頂点 / F10: エッジ / F11: フェース\n" +
+                "4: ワイヤーフレーム / 5: ソリッド / 6: マテリアル\n" +
+                "X/Y/Z: 軸制限の切替 / Ctrl+ドラッグ: スナップ / Shift+クリック: 追加選択\n" +
+                "右クリック: マーキングメニュー風コンテキストメニュー\n\n" +
+                "■ 座標系統: Unity式\n" +
+                "Y-up 左手系、単位はメートル。X=右 (赤) / Y=上 (緑) / Z=前方 (青)。\n" +
+                "回転は Unity の Euler 角 (Z→X→Y の順に適用) です。\n\n" +
+                "■ ファイル形式: FBX\n" +
+                "書き出しは FBX 7.4 バイナリ (既定) / ASCII。FBX 側の軸規約 " +
+                "(Y-up, Z手前) へ変換して書き出すため、Unity にインポートすると " +
+                "向きがそのまま保たれます。\n" +
+                "読み込みはバイナリ/ASCII 両対応 (メッシュ・UV・マテリアル・変換。" +
+                "スキニング/アニメーションは対象外)。\n" +
+                "作業中データは .ai3d プロジェクト形式で保存できます。",
+        };
+        var dialog = new ContentDialog
+        {
+            Title = "操作ガイド",
+            Content = new ScrollViewer { Content = text, MaxHeight = 480 },
+            CloseButtonText = "閉じる",
+            XamlRoot = _root.XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
+}
