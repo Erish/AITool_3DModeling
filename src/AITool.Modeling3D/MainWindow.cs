@@ -513,6 +513,66 @@ public sealed partial class MainWindow : Window
         return panel;
     }
 
+    /// <summary>
+    /// Adds a title header with a collapse/expand chevron to a
+    /// floating viewport panel. Collapsed, only the chevron strip
+    /// remains at the viewport edge.
+    /// </summary>
+    private bool _toolSettingsCollapsed;
+
+    private static void MakeCollapsible(StackPanel panel, string title,
+        bool leftSide, Action<bool>? onToggle = null)
+    {
+        var expandedWidth = panel.Width;
+        var titleText = new TextBlock
+        {
+            Text = title,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var toggle = new Button
+        {
+            Content = leftSide ? "◀" : "▶",
+            FontSize = 11,
+            Width = 24,
+            Height = 24,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+        };
+        ToolTipService.SetToolTip(toggle, "パネルを畳む / 展開");
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = GridLength.Auto });
+        Grid.SetColumn(titleText, 0);
+        Grid.SetColumn(toggle, 1);
+        header.Children.Add(titleText);
+        header.Children.Add(toggle);
+        panel.Children.Insert(0, header);
+
+        var collapsed = false;
+        toggle.Click += (_, _) =>
+        {
+            collapsed = !collapsed;
+            foreach (var child in panel.Children)
+            {
+                if (!ReferenceEquals(child, header))
+                    child.Visibility = collapsed
+                        ? Visibility.Collapsed : Visibility.Visible;
+            }
+            titleText.Visibility = collapsed
+                ? Visibility.Collapsed : Visibility.Visible;
+            panel.Width = collapsed ? 36 : expandedWidth;
+            toggle.Content = collapsed
+                ? (leftSide ? "▶" : "◀")
+                : (leftSide ? "◀" : "▶");
+            onToggle?.Invoke(collapsed);
+        };
+    }
+
     // Mesh-edit panel floating over the left side of the viewport.
     private Border BuildToolbar()
     {
@@ -522,7 +582,6 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(6),
             Width = 140,
         };
-        bar.Children.Add(new TextBlock { Text = "メッシュ編集", FontSize = 12 });
         foreach (var (label, action, icon) in MeshEditOperations())
         {
             var button = new Button
@@ -550,6 +609,7 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(0, 12, 0, 0),
             TextWrapping = TextWrapping.Wrap,
         });
+        MakeCollapsible(bar, "メッシュ編集", leftSide: true);
         return new Border
         {
             Background = new SolidColorBrush(
@@ -577,7 +637,6 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(6),
             Width = 150,
         };
-        panel.Children.Add(new TextBlock { Text = "ツール設定", FontSize = 12 });
         _toolSettingsLabel = new TextBlock
         {
             FontSize = 12,
@@ -772,6 +831,12 @@ public sealed partial class MainWindow : Window
         bevelButton.Click += (_, _) => BevelActive();
         _bevelSettingsPanel.Children.Add(bevelButton);
 
+        MakeCollapsible(panel, "ツール設定", leftSide: false,
+            collapsed =>
+            {
+                _toolSettingsCollapsed = collapsed;
+                SyncToolSettings();
+            });
         return new Border
         {
             Background = new SolidColorBrush(
@@ -861,11 +926,13 @@ public sealed partial class MainWindow : Window
         }
         if (_transformSettingsPanel != null)
             _transformSettingsPanel.Visibility =
-                !_bevelMode && _tool != Tool.Select
+                !_toolSettingsCollapsed && !_bevelMode &&
+                _tool != Tool.Select
                     ? Visibility.Visible : Visibility.Collapsed;
         if (_bevelSettingsPanel != null)
-            _bevelSettingsPanel.Visibility = _bevelMode
-                ? Visibility.Visible : Visibility.Collapsed;
+            _bevelSettingsPanel.Visibility =
+                !_toolSettingsCollapsed && _bevelMode
+                    ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (axis, button) in _axisButtons)
             button.IsChecked = axis == _axisConstraint;
     }
