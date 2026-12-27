@@ -148,7 +148,7 @@ public sealed partial class MainWindow
             _scene.Objects.Add(obj);
             SelectObject(obj.Id, additive: false);
             _mode = ComponentMode.Object;
-        }, $"作成: {baseName}");
+        }, "@:作成");
     }
 
     private void DuplicateSelected()
@@ -170,7 +170,7 @@ public sealed partial class MainWindow
                 _activeObjectId = clone.Id;
             }
             ClearComponentSelection();
-        }, "複製");
+        }, "@:複製");
     }
 
     private void DeleteSelected()
@@ -189,7 +189,7 @@ public sealed partial class MainWindow
                     _selectedObjects.Clear();
                     _activeObjectId = null;
                     ClearComponentSelection();
-                }, "削除");
+                }, "@:削除");
                 break;
             case ComponentMode.Vertex:
                 if (ActiveObject is not { } vertexObject ||
@@ -591,7 +591,7 @@ public sealed partial class MainWindow
             _scene.Objects.Add(combined);
             SelectObject(combined.Id, additive: false);
             _mode = ComponentMode.Object;
-        }, "結合");
+        }, "@:結合");
     }
 
     private void CenterOriginActive()

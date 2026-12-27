@@ -50,7 +50,7 @@ public sealed partial class MainWindow
                 if (undo)
                     Execute(() =>
                         result = PluginHost.InvokeFunction(function),
-                        "Muse連携");
+                        "@:Muse連携");
                 else
                 {
                     result = PluginHost.InvokeFunction(function);
@@ -135,7 +135,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            Execute(() => PluginHost.RunOperator(op), $"プラグイン: {op.Label}");
+            Execute(() => PluginHost.RunOperator(op), $"@:プラグイン（{op.Label}）");
             UpdateStatus($"プラグインを実行しました: {op.Label}");
         }
         catch

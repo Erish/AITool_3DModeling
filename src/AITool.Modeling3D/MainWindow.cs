@@ -521,7 +521,7 @@ public sealed partial class MainWindow : Window
             var capturedLabel = label;
             button.Click += (_, _) =>
             {
-                _nextHistoryLabel = capturedLabel;
+                _nextHistoryLabel = "@:" + capturedLabel;
                 captured();
                 _nextHistoryLabel = null;
             };
@@ -813,7 +813,7 @@ public sealed partial class MainWindow : Window
             var capturedLabel = label;
             item.Click += (_, _) =>
             {
-                _nextHistoryLabel = capturedLabel;
+                _nextHistoryLabel = "@:" + capturedLabel;
                 captured();
                 _nextHistoryLabel = null;
             };
@@ -1187,13 +1187,45 @@ public sealed partial class MainWindow : Window
 
     private string? _nextHistoryLabel;
 
-    private void Execute(Action action, string label = "操作")
+    /// <summary>
+    /// Runs a mutating action inside the undo history. The history
+    /// label is "オブジェクト名:操作"; "@" in the label is replaced
+    /// with the active object's name after the action (so creation
+    /// labels name the new object).
+    /// </summary>
+    private void Execute(Action action, string label = "@:操作")
     {
-        _history.Push(_scene, _nextHistoryLabel ?? label);
+        var effective = _nextHistoryLabel ?? label;
         _nextHistoryLabel = null;
+        _history.Push(_scene, effective);
         action();
+        if (effective.Contains('@'))
+            _history.RenameCurrent(effective.Replace("@",
+                ActiveObject?.Name ?? "シーン"));
         _dirty = true;
         RefreshAll();
+    }
+
+    /// <summary>History label for a transform drag, e.g. "Cube:頂点を移動".</summary>
+    private string TransformHistoryLabel()
+    {
+        var component = _mode switch
+        {
+            ComponentMode.Vertex => "頂点",
+            ComponentMode.Edge => "辺",
+            ComponentMode.Face => "面",
+            _ => "オブジェクト",
+        };
+        var operation = _extrudeDragMode
+            ? "押し出し"
+            : _tool switch
+            {
+                Tool.Move => "移動",
+                Tool.Scale => "スケール変更",
+                Tool.Rotate => "回転",
+                _ => "操作",
+            };
+        return $"{ActiveObject?.Name ?? "シーン"}:{component}を{operation}";
     }
 
     private void RefreshAll()

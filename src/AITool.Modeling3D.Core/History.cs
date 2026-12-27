@@ -28,6 +28,9 @@ public sealed class History
         _redo.Clear();
     }
 
+    /// <summary>Renames the current state's label (after the action ran).</summary>
+    public void RenameCurrent(string label) => _currentLabel = label;
+
     public SceneDocument? Undo(SceneDocument current)
     {
         if (_undo.Count == 0) return null;
