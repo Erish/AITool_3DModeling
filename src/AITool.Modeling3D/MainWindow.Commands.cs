@@ -65,17 +65,19 @@ public sealed partial class MainWindow
         mesh.Items.Add(MenuItem("三角化", TriangulateActive));
         mesh.Items.Add(MenuItem("頂点をマージ...", () => _ = MergeAsync()));
         mesh.Items.Add(new MenuFlyoutSeparator());
-        mesh.Items.Add(MenuItem("ミラー X", () => MirrorActive(Axis.X)));
-        mesh.Items.Add(MenuItem("ミラー Y", () => MirrorActive(Axis.Y)));
-        mesh.Items.Add(MenuItem("ミラー Z", () => MirrorActive(Axis.Z)));
-        mesh.Items.Add(new MenuFlyoutSeparator());
-        mesh.Items.Add(MenuItem("選択フェースを分離", SeparateSelectedFaces));
-        mesh.Items.Add(MenuItem("選択オブジェクトを結合", CombineSelected));
-        mesh.Items.Add(MenuItem("原点を中心へ移動", CenterOriginActive));
-        mesh.Items.Add(new MenuFlyoutSeparator());
         mesh.Items.Add(MenuItem("スムーズシェーディング", () => SetSmooth(true)));
         mesh.Items.Add(MenuItem("フラットシェーディング", () => SetSmooth(false)));
         bar.Items.Add(mesh);
+
+        var objectMenu = new MenuBarItem { Title = "オブジェクト" };
+        objectMenu.Items.Add(MenuItem("ミラー X", () => MirrorActive(Axis.X)));
+        objectMenu.Items.Add(MenuItem("ミラー Y", () => MirrorActive(Axis.Y)));
+        objectMenu.Items.Add(MenuItem("ミラー Z", () => MirrorActive(Axis.Z)));
+        objectMenu.Items.Add(new MenuFlyoutSeparator());
+        objectMenu.Items.Add(MenuItem("選択フェースを分離", SeparateSelectedFaces));
+        objectMenu.Items.Add(MenuItem("選択オブジェクトを結合", CombineSelected));
+        objectMenu.Items.Add(MenuItem("原点を中心へ移動", CenterOriginActive));
+        bar.Items.Add(objectMenu);
 
         var view = new MenuBarItem { Title = "表示" };
         view.Items.Add(MenuItem("UVエディタ", OpenUvEditor));

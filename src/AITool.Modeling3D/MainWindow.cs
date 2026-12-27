@@ -582,25 +582,18 @@ public sealed partial class MainWindow : Window
 
     // Left viewport panel with switchable pages matching the top
     // viewport menus: 作成 (primitives) / メッシュ編集 (operations).
-    private StackPanel? _leftCreatePage;
-    private StackPanel? _leftMeshPage;
+    private readonly Dictionary<string, StackPanel> _leftPages = new();
     private DropDownButton? _leftPageButton;
-    private bool _leftPanelCreatePage;
+    private string _leftPanelPage = "メッシュ編集";
     private bool _leftPanelCollapsed;
 
     private void SyncLeftPanel()
     {
-        if (_leftCreatePage != null)
-            _leftCreatePage.Visibility =
-                !_leftPanelCollapsed && _leftPanelCreatePage
-                    ? Visibility.Visible : Visibility.Collapsed;
-        if (_leftMeshPage != null)
-            _leftMeshPage.Visibility =
-                !_leftPanelCollapsed && !_leftPanelCreatePage
-                    ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (name, page) in _leftPages)
+            page.Visibility = !_leftPanelCollapsed && name == _leftPanelPage
+                ? Visibility.Visible : Visibility.Collapsed;
         if (_leftPageButton != null)
-            _leftPageButton.Content =
-                _leftPanelCreatePage ? "作成" : "メッシュ編集";
+            _leftPageButton.Content = _leftPanelPage;
     }
 
     private Border BuildToolbar()
@@ -613,7 +606,7 @@ public sealed partial class MainWindow : Window
         };
 
         // 作成 page: same primitives as the top viewport create menu.
-        _leftCreatePage = new StackPanel { Spacing = 4 };
+        var createPage = new StackPanel { Spacing = 4 };
         foreach (var (label, baseName, factory) in PrimitiveFactories())
         {
             var button = new Button
@@ -626,12 +619,13 @@ public sealed partial class MainWindow : Window
             var captured = factory;
             var capturedName = baseName;
             button.Click += (_, _) => AddPrimitive(capturedName, captured);
-            _leftCreatePage.Children.Add(button);
+            createPage.Children.Add(button);
         }
-        bar.Children.Add(_leftCreatePage);
+        _leftPages["作成"] = createPage;
+        bar.Children.Add(createPage);
 
         // メッシュ編集 page: same operations as the top viewport menu.
-        _leftMeshPage = new StackPanel { Spacing = 4 };
+        var meshPage = new StackPanel { Spacing = 4 };
         foreach (var (label, action, icon) in MeshEditOperations())
         {
             var button = new Button
@@ -649,9 +643,34 @@ public sealed partial class MainWindow : Window
                 captured();
                 _nextHistoryLabel = null;
             };
-            _leftMeshPage.Children.Add(button);
+            meshPage.Children.Add(button);
         }
-        bar.Children.Add(_leftMeshPage);
+        _leftPages["メッシュ編集"] = meshPage;
+        bar.Children.Add(meshPage);
+
+        // オブジェクト page: same operations as the top object menu.
+        var objectPage = new StackPanel { Spacing = 4 };
+        foreach (var (label, action, icon) in ObjectOperations())
+        {
+            var button = new Button
+            {
+                Content = IconLabel(icon, label),
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+            };
+            var captured = action;
+            var capturedLabel = label;
+            button.Click += (_, _) =>
+            {
+                _nextHistoryLabel = "@:" + capturedLabel;
+                captured();
+                _nextHistoryLabel = null;
+            };
+            objectPage.Children.Add(button);
+        }
+        _leftPages["オブジェクト"] = objectPage;
+        bar.Children.Add(objectPage);
 
         bar.Children.Add(new TextBlock
         {
@@ -674,14 +693,13 @@ public sealed partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         var pageFlyout = new MenuFlyout();
-        foreach (var (create, label) in new[]
-                 { (true, "作成"), (false, "メッシュ編集") })
+        foreach (var label in new[] { "作成", "メッシュ編集", "オブジェクト" })
         {
             var item = new MenuFlyoutItem { Text = label, FontSize = 12 };
-            var captured = create;
+            var captured = label;
             item.Click += (_, _) =>
             {
-                _leftPanelCreatePage = captured;
+                _leftPanelPage = captured;
                 SyncLeftPanel();
             };
             pageFlyout.Items.Add(item);
@@ -1033,12 +1051,15 @@ public sealed partial class MainWindow : Window
         ("法線反転", (Action)FlipActive, Icons.Flip),
         ("三角化", (Action)TriangulateActive, Icons.Triangulate),
         ("頂点マージ", (Action)(() => _ = MergeAsync()), Icons.Merge),
+    };
+
+    private (string Label, Action Action, string Icon)[] ObjectOperations() => new[]
+    {
         ("ミラー X", (Action)(() => MirrorActive(Axis.X)), Icons.MirrorX),
         ("ミラー Z", (Action)(() => MirrorActive(Axis.Z)), Icons.MirrorZ),
         ("分離", (Action)SeparateSelectedFaces, Icons.Separate),
         ("結合", (Action)CombineSelected, Icons.Combine),
         ("原点を中心へ", (Action)CenterOriginActive, Icons.CenterOrigin),
-        ("複製 Ctrl+D", (Action)DuplicateSelected, Icons.Duplicate),
     };
 
     // Creation and mesh-edit menus at the top of the viewport; both open
@@ -1093,9 +1114,32 @@ public sealed partial class MainWindow : Window
         }
         meshButton.Flyout = meshFlyout;
 
+        var objectButton = MenuButton("オブジェクト");
+        var objectFlyout = new MenuFlyout();
+        foreach (var (label, action, icon) in ObjectOperations())
+        {
+            var item = new MenuFlyoutItem
+            {
+                Text = label,
+                FontSize = 12,
+                Icon = MenuIcon(icon),
+            };
+            var captured = action;
+            var capturedLabel = label;
+            item.Click += (_, _) =>
+            {
+                _nextHistoryLabel = "@:" + capturedLabel;
+                captured();
+                _nextHistoryLabel = null;
+            };
+            objectFlyout.Items.Add(item);
+        }
+        objectButton.Flyout = objectFlyout;
+
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
         bar.Children.Add(createButton);
         bar.Children.Add(meshButton);
+        bar.Children.Add(objectButton);
         return new Border
         {
             Background = new SolidColorBrush(
