@@ -657,6 +657,7 @@ public static class MeshOps
         if (fractions.Count == 0) return new List<(int, int)>();
         var t = Math.Clamp(fractions.Average(), 0.01f, 0.49f);
 
+        var originalVertexCount = mesh.Vertices.Count;
         OffsetEdges(mesh, selected, t);
 
         var created = new List<(int A, int B)>();
@@ -806,16 +807,69 @@ public static class MeshOps
                 }
             }
 
-            // End caps to the original endpoints (generic boundary
-            // fill below handles shared-vertex cases).
+            // Integrate bevel vertices into other faces that use the
+            // changed endpoint vertices: faces around each endpoint
+            // get the same profile vertices spliced into their
+            // boundary so they connect to the bevel surface.
             foreach (var (endVertex, column) in new[]
                      { (edge.A, 0), (edge.B, merged.Count - 1) })
             {
-                if (selected.Count(e => e.A == endVertex ||
-                                        e.B == endVertex) != 1)
-                    continue;
-                var cap = rows.Select(row => row[column])
-                    .Append(endVertex).ToList();
+                var profilePoints = rows.Select(row => row[column])
+                    .ToList();
+                var integrated = false;
+                for (var fi = 0; fi < mesh.Faces.Count; fi++)
+                {
+                    var face = mesh.Faces[fi].ToList();
+                    var at = face.IndexOf(endVertex);
+                    if (at < 0 || face.Count < 3) continue;
+                    // Skip bevel surface faces themselves.
+                    if (profilePoints.Count(p => face.Contains(p)) >= 2 &&
+                        face.All(v => v >= originalVertexCount ||
+                                      v == endVertex))
+                        continue;
+                    var prev = face[(at - 1 + face.Count) % face.Count];
+                    var next = face[(at + 1) % face.Count];
+                    var prevInserted = prev >= originalVertexCount;
+                    var nextInserted = next >= originalVertexCount;
+                    if (prevInserted && nextInserted)
+                    {
+                        // Corner cut: replace the endpoint with the
+                        // profile sequence from prev side to next side.
+                        var sequence = profilePoints.ToList();
+                        if ((mesh.Vertices[sequence[0]] -
+                             mesh.Vertices[prev]).LengthSquared() >
+                            (mesh.Vertices[sequence[^1]] -
+                             mesh.Vertices[prev]).LengthSquared())
+                            sequence.Reverse();
+                        sequence = sequence
+                            .Where(v => v != prev && v != next).ToList();
+                        face.RemoveAt(at);
+                        face.InsertRange(at, sequence);
+                        mesh.Faces[fi] = face.ToArray();
+                        integrated = true;
+                    }
+                    else if (prevInserted || nextInserted)
+                    {
+                        // Splice profile vertices between the endpoint
+                        // and the inserted neighbor.
+                        var neighbor = prevInserted ? prev : next;
+                        var sequence = profilePoints
+                            .Where(v => v != neighbor).ToList();
+                        if ((mesh.Vertices[sequence[0]] -
+                             mesh.Vertices[endVertex]).LengthSquared() >
+                            (mesh.Vertices[sequence[^1]] -
+                             mesh.Vertices[endVertex]).LengthSquared())
+                            sequence.Reverse();
+                        var insertAt = nextInserted ? at + 1 : at;
+                        face.InsertRange(insertAt, sequence);
+                        mesh.Faces[fi] = face.ToArray();
+                        integrated = true;
+                    }
+                }
+                if (integrated) continue;
+
+                // Fallback end cap to the original endpoint.
+                var cap = profilePoints.Append(endVertex).ToList();
                 if (cap.Distinct().Count() < 3) continue;
                 var centroid = cap.Aggregate(Vector3.Zero,
                     (sum, v) => sum + mesh.Vertices[v]) / cap.Count;
