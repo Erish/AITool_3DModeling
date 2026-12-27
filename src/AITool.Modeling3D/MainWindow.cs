@@ -73,7 +73,7 @@ public sealed partial class MainWindow : Window
     private (int A, int B)? _edgeLoopEdge;
     private float _edgeLoopFraction = 0.5f;
     private bool _edgeOffsetMode;
-    private (int A, int B)? _edgeOffsetEdge;
+    private readonly List<(int A, int B)> _edgeOffsetEdges = new();
     private float _edgeOffsetAmount = 0.2f;
     private TextBlock? _toolSettingsLabel;
     private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();

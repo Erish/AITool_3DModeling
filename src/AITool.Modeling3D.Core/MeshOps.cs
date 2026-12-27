@@ -235,10 +235,284 @@ public static class MeshOps
     /// width. Returns the new edges.
     /// </summary>
     public static List<(int A, int B)> OffsetEdgeLoop(MeshObject mesh,
-        (int A, int B) edge, float amount = 0.2f)
+        (int A, int B) edge, float amount = 0.2f) =>
+        OffsetEdges(mesh, new[] { edge }, amount);
+
+    /// <summary>
+    /// Offsets several edges at once with the same amount (linked):
+    /// each selected edge is the center of a symmetric pair of new
+    /// edges in its adjacent faces. All cuts are computed from the
+    /// original geometry and applied simultaneously, so adjacent
+    /// selected edges work too. Returns the new edges.
+    /// </summary>
+    public static List<(int A, int B)> OffsetEdges(MeshObject mesh,
+        IReadOnlyCollection<(int A, int B)> edges, float amount = 0.2f)
     {
         var t = Math.Clamp(amount, 0.01f, 0.49f);
-        return SplitStrip(mesh, edge, new[] { t }, offsetMode: true);
+        var selected = edges.Select(e => NormalizeEdge(e.A, e.B))
+            .ToHashSet();
+        var created = new List<(int A, int B)>();
+        var originalFaces = mesh.Faces.ToList();
+
+        // Boundary points on polygon edges, shared between faces.
+        var pointCache = new Dictionary<(int, int, float), int>();
+        int PointOnEdge(int from, int to)
+        {
+            var key = from < to ? (from, to, t) : (to, from, 1f - t);
+            if (pointCache.TryGetValue(key, out var existing))
+                return existing;
+            var index = mesh.Vertices.Count;
+            mesh.Vertices.Add(mesh.Vertices[from] +
+                (mesh.Vertices[to] - mesh.Vertices[from]) * t);
+            if (mesh.Uvs.Count > Math.Max(from, to))
+                mesh.Uvs.Add(mesh.Uvs[from] +
+                    (mesh.Uvs[to] - mesh.Uvs[from]) * t);
+            pointCache[key] = index;
+            return index;
+        }
+
+        // Cut segment per selected edge per adjacent original face:
+        // endpoints lie on the edges next to the selected edge.
+        var cutsByFace = new Dictionary<int, List<(int P, int Q)>>();
+        var allBoundaryPoints =
+            new List<(int From, int To, int Point, float T)>();
+        for (var fi = 0; fi < originalFaces.Count; fi++)
+        {
+            var face = originalFaces[fi];
+            if (face.Length < 4) continue;
+            var n = face.Length;
+            for (var i = 0; i < n; i++)
+            {
+                if (!selected.Contains(NormalizeEdge(face[i],
+                        face[(i + 1) % n])))
+                    continue;
+                var v0 = face[i];
+                var v1 = face[(i + 1) % n];
+                var prev = face[(i - 1 + n) % n];
+                var next = face[(i + 2) % n];
+                var p = PointOnEdge(v0, prev);
+                var q = PointOnEdge(v1, next);
+                if (!cutsByFace.TryGetValue(fi, out var cuts))
+                    cutsByFace[fi] = cuts = new List<(int, int)>();
+                cuts.Add((p, q));
+                created.Add(NormalizeEdge(p, q));
+                if (!allBoundaryPoints.Contains((v0, prev, p, t)))
+                    allBoundaryPoints.Add((v0, prev, p, t));
+                if (!allBoundaryPoints.Contains((v1, next, q, t)))
+                    allBoundaryPoints.Add((v1, next, q, t));
+            }
+        }
+        if (cutsByFace.Count == 0) return created;
+
+        // Subdivide each cut face; insert boundary points into
+        // neighboring faces that are not subdivided.
+        var insertions = new Dictionary<int,
+            List<(int From, int To, int Point, float T)>>();
+        {
+            foreach (var bp in allBoundaryPoints)
+            {
+                var side = NormalizeEdge(bp.From, bp.To);
+                for (var i = 0; i < originalFaces.Count; i++)
+                {
+                    if (cutsByFace.ContainsKey(i)) continue;
+                    if (!FaceHasEdge(originalFaces[i], side)) continue;
+                    if (!insertions.TryGetValue(i, out var list))
+                        insertions[i] = list =
+                            new List<(int, int, int, float)>();
+                    if (!list.Contains(bp)) list.Add(bp);
+                }
+            }
+        }
+
+        foreach (var (fi, cuts) in cutsByFace)
+        {
+            var faceEdges = Enumerable.Range(0, originalFaces[fi].Length)
+                .Select(i => NormalizeEdge(originalFaces[fi][i],
+                    originalFaces[fi][(i + 1) % originalFaces[fi].Length]))
+                .ToHashSet();
+            var pieces = SubdivideFace(mesh, originalFaces[fi],
+                allBoundaryPoints.Where(bp => faceEdges.Contains(
+                    NormalizeEdge(bp.From, bp.To))).ToList(), cuts);
+            if (pieces.Count == 0) continue;
+            mesh.Faces[fi] = pieces[0];
+            for (var i = 1; i < pieces.Count; i++)
+                mesh.Faces.Add(pieces[i]);
+        }
+
+        foreach (var (fi, bps) in insertions)
+        {
+            var face = mesh.Faces[fi].ToList();
+            foreach (var group in bps.GroupBy(
+                         x => NormalizeEdge(x.From, x.To)))
+            {
+                var items = group.ToList();
+                for (var i = 0; i < face.Count; i++)
+                {
+                    var j = (i + 1) % face.Count;
+                    if (NormalizeEdge(face[i], face[j]) != group.Key)
+                        continue;
+                    var ordered = items
+                        .OrderBy(x => face[i] == x.From ? x.T : 1f - x.T)
+                        .Select(x => x.Point).ToList();
+                    face.InsertRange(i + 1, ordered);
+                    break;
+                }
+            }
+            mesh.Faces[fi] = face.ToArray();
+        }
+        return created.Distinct().ToList();
+    }
+
+    /// <summary>
+    /// Splits one polygon by cut segments whose endpoints lie on its
+    /// boundary. Works in the face plane: builds the planar graph
+    /// (boundary + cuts, split at intersections) and extracts the
+    /// interior faces by half-edge traversal.
+    /// </summary>
+    private static List<int[]> SubdivideFace(MeshObject mesh, int[] face,
+        List<(int From, int To, int Point, float T)> boundaryPoints,
+        List<(int P, int Q)> cuts)
+    {
+        // Face plane basis.
+        var origin = mesh.Vertices[face[0]];
+        var normal = Vector3.Zero;
+        for (var i = 0; i < face.Length; i++)
+        {
+            var a = mesh.Vertices[face[i]];
+            var b = mesh.Vertices[face[(i + 1) % face.Length]];
+            normal += Vector3.Cross(a, b);
+        }
+        if (normal.LengthSquared() < 1e-12f) return new List<int[]>();
+        normal = Vector3.Normalize(normal);
+        var axisU = Vector3.Normalize(
+            mesh.Vertices[face[1]] - origin);
+        var axisV = Vector3.Cross(normal, axisU);
+        Vector2 To2D(Vector3 p)
+        {
+            var d = p - origin;
+            return new Vector2(Vector3.Dot(d, axisU),
+                Vector3.Dot(d, axisV));
+        }
+
+        // Boundary cycle with inserted points in order.
+        var boundary = new List<int>();
+        var n = face.Length;
+        for (var i = 0; i < n; i++)
+        {
+            boundary.Add(face[i]);
+            var from = face[i];
+            var to = face[(i + 1) % n];
+            var onEdge = boundaryPoints
+                .Where(bp => NormalizeEdge(bp.From, bp.To) ==
+                             NormalizeEdge(from, to))
+                .OrderBy(bp => bp.From == from ? bp.T : 1f - bp.T)
+                .Select(bp => bp.Point)
+                .Distinct();
+            boundary.AddRange(onEdge);
+        }
+
+        var pos2D = new Dictionary<int, Vector2>();
+        foreach (var v in boundary.Concat(cuts.SelectMany(c =>
+                     new[] { c.P, c.Q })))
+            pos2D[v] = To2D(mesh.Vertices[v]);
+
+        // Segments: boundary cycle + cuts, split at cut intersections.
+        var segments = new List<(int A, int B)>();
+        for (var i = 0; i < boundary.Count; i++)
+            segments.Add((boundary[i],
+                boundary[(i + 1) % boundary.Count]));
+        var cutSegments = cuts.ToList();
+        for (var i = 0; i < cutSegments.Count; i++)
+        {
+            for (var j = i + 1; j < cutSegments.Count; j++)
+            {
+                var (a, b) = cutSegments[i];
+                var (c, d) = cutSegments[j];
+                if (a == c || a == d || b == c || b == d) continue;
+                if (!SegmentIntersection(pos2D[a], pos2D[b],
+                        pos2D[c], pos2D[d], out var hit))
+                    continue;
+                var index = mesh.Vertices.Count;
+                mesh.Vertices.Add(origin + axisU * hit.X + axisV * hit.Y);
+                if (mesh.Uvs.Count > 0)
+                    mesh.Uvs.Add(mesh.Uvs[a]);
+                pos2D[index] = hit;
+                cutSegments[i] = (a, index);
+                cutSegments.Add((index, b));
+                cutSegments[j] = (c, index);
+                cutSegments.Add((index, d));
+            }
+        }
+        segments.AddRange(cutSegments);
+
+        // Half-edge traversal: keep the face on the left.
+        var outgoing = new Dictionary<int, List<int>>();
+        foreach (var (a, b) in segments)
+        {
+            if (!outgoing.TryGetValue(a, out var la))
+                outgoing[a] = la = new List<int>();
+            if (!la.Contains(b)) la.Add(b);
+            if (!outgoing.TryGetValue(b, out var lb))
+                outgoing[b] = lb = new List<int>();
+            if (!lb.Contains(a)) lb.Add(a);
+        }
+        foreach (var (v, list) in outgoing)
+            list.Sort((x, y) =>
+                Math.Atan2(pos2D[x].Y - pos2D[v].Y,
+                        pos2D[x].X - pos2D[v].X)
+                    .CompareTo(Math.Atan2(pos2D[y].Y - pos2D[v].Y,
+                        pos2D[y].X - pos2D[v].X)));
+
+        var visited = new HashSet<(int, int)>();
+        var pieces = new List<int[]>();
+        foreach (var (a, b) in segments)
+        {
+            foreach (var start in new[] { (a, b), (b, a) })
+            {
+                if (!visited.Add(start)) continue;
+                var cycle = new List<int>();
+                var current = start;
+                var guard = 0;
+                while (guard++ < 1000)
+                {
+                    cycle.Add(current.Item1);
+                    var outs = outgoing[current.Item2];
+                    var backIndex = outs.IndexOf(current.Item1);
+                    var nextVertex = outs[(backIndex - 1 + outs.Count)
+                                          % outs.Count];
+                    current = (current.Item2, nextVertex);
+                    if (current == start) break;
+                    visited.Add(current);
+                }
+                if (cycle.Count < 3) continue;
+                var area = 0.0;
+                for (var i = 0; i < cycle.Count; i++)
+                {
+                    var p = pos2D[cycle[i]];
+                    var q = pos2D[cycle[(i + 1) % cycle.Count]];
+                    area += p.X * q.Y - q.X * p.Y;
+                }
+                if (area > 1e-9) pieces.Add(cycle.ToArray());
+            }
+        }
+        return pieces;
+    }
+
+    private static bool SegmentIntersection(Vector2 a, Vector2 b,
+        Vector2 c, Vector2 d, out Vector2 hit)
+    {
+        hit = Vector2.Zero;
+        var r = b - a;
+        var s = d - c;
+        var denom = r.X * s.Y - r.Y * s.X;
+        if (Math.Abs(denom) < 1e-12f) return false;
+        var qp = c - a;
+        var t = (qp.X * s.Y - qp.Y * s.X) / denom;
+        var u = (qp.X * r.Y - qp.Y * r.X) / denom;
+        if (t <= 0.001f || t >= 0.999f || u <= 0.001f || u >= 0.999f)
+            return false;
+        hit = a + r * t;
+        return true;
     }
 
     /// <summary>
@@ -366,26 +640,21 @@ public static class MeshOps
         var segments = new List<(Vector3, Vector3)>();
         var t = Math.Clamp(amount, 0.01f, 0.49f);
         var normalized = NormalizeEdge(edge.A, edge.B);
-        foreach (var stripFace in EntryFaces(mesh, normalized))
+        foreach (var face in mesh.Faces)
         {
-            var face = mesh.Faces[stripFace.FaceIndex];
+            if (face.Length < 4) continue;
             var start = -1;
-            for (var i = 0; i < 4; i++)
-            {
-                if (NormalizeEdge(face[i], face[(i + 1) % 4]) == stripFace.Entry)
-                {
+            for (var i = 0; i < face.Length; i++)
+                if (NormalizeEdge(face[i],
+                        face[(i + 1) % face.Length]) == normalized)
                     start = i;
-                    break;
-                }
-            }
             if (start < 0) continue;
+            var n = face.Length;
             var v0 = mesh.Vertices[face[start]];
-            var v1 = mesh.Vertices[face[(start + 1) % 4]];
-            var v2 = mesh.Vertices[face[(start + 2) % 4]];
-            var v3 = mesh.Vertices[face[(start + 3) % 4]];
-            var cuts = new[] { t };
-            foreach (var cut in cuts)
-                segments.Add((v0 + (v3 - v0) * cut, v1 + (v2 - v1) * cut));
+            var v1 = mesh.Vertices[face[(start + 1) % n]];
+            var next = mesh.Vertices[face[(start + 2) % n]];
+            var prev = mesh.Vertices[face[(start - 1 + n) % n]];
+            segments.Add((v0 + (prev - v0) * t, v1 + (next - v1) * t));
         }
         return segments;
     }

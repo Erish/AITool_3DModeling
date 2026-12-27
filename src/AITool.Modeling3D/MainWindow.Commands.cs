@@ -419,28 +419,30 @@ public sealed partial class MainWindow
         }
         if (_mode != ComponentMode.Edge) SetComponentMode(ComponentMode.Edge);
         _edgeOffsetMode = true;
-        _edgeOffsetEdge = _selectedEdges.Count > 0 ? _selectedEdges.First() : null;
+        _edgeOffsetEdges.Clear();
+        _edgeOffsetEdges.AddRange(_selectedEdges);
         _edgeOffsetAmount = 0.2f;
         RenderViewport();
-        UpdateStatus(_edgeOffsetEdge != null
-            ? "エッジオフセット: ドラッグでオフセット量を指定、クリックで既定量 (20%)、Escでキャンセル"
+        UpdateStatus(_edgeOffsetEdges.Count > 0
+            ? $"エッジオフセット: {_edgeOffsetEdges.Count}エッジ連動、ドラッグで量を指定、クリックで既定量 (20%)、Escでキャンセル"
             : "エッジオフセット: エッジをクリック（既定量）またはドラッグ（量を指定）、Escでキャンセル");
     }
 
     private void ConfirmEdgeOffset(float amount)
     {
         _edgeOffsetMode = false;
-        if (ActiveObject is not { } obj || _edgeOffsetEdge is not { } edge)
+        if (ActiveObject is not { } obj || _edgeOffsetEdges.Count == 0)
         {
-            _edgeOffsetEdge = null;
+            _edgeOffsetEdges.Clear();
             RefreshAll();
             return;
         }
-        _edgeOffsetEdge = null;
+        var edges = _edgeOffsetEdges.ToList();
+        _edgeOffsetEdges.Clear();
         var created = new List<(int A, int B)>();
         Execute(() =>
         {
-            created = MeshOps.OffsetEdgeLoop(obj, edge, amount);
+            created = MeshOps.OffsetEdges(obj, edges, amount);
             _selectedEdges.Clear();
             foreach (var e in created) _selectedEdges.Add(e);
         });
@@ -452,7 +454,7 @@ public sealed partial class MainWindow
     private void CancelEdgeOffset()
     {
         _edgeOffsetMode = false;
-        _edgeOffsetEdge = null;
+        _edgeOffsetEdges.Clear();
         RenderViewport();
         UpdateStatus("エッジオフセットをキャンセルしました。");
     }

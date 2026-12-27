@@ -674,12 +674,13 @@ public sealed partial class MainWindow
             }
         }
 
-        if (_edgeOffsetMode && _edgeOffsetEdge is { } offsetEdge &&
+        if (_edgeOffsetMode && _edgeOffsetEdges.Count > 0 &&
             ActiveObject is { } offsetObject)
         {
             var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
-            foreach (var (a, b) in MeshOps.EdgeOffsetPreview(
-                         offsetObject, offsetEdge, _edgeOffsetAmount))
+            foreach (var (a, b) in _edgeOffsetEdges.SelectMany(edge =>
+                         MeshOps.EdgeOffsetPreview(
+                             offsetObject, edge, _edgeOffsetAmount)))
             {
                 AddOverlayLine(overlayLines, cam,
                     offsetObject.TransformPoint(a),
@@ -1237,11 +1238,11 @@ public sealed partial class MainWindow
         }
         if (_edgeOffsetMode && !alt && properties.IsLeftButtonPressed)
         {
-            if (_edgeOffsetEdge == null)
+            if (_edgeOffsetEdges.Count == 0)
             {
                 if (PickEdge(view, point) is { } picked)
                 {
-                    _edgeOffsetEdge = picked;
+                    _edgeOffsetEdges.Add(picked);
                     _selectedEdges.Clear();
                     _selectedEdges.Add(picked);
                 }
@@ -1331,7 +1332,7 @@ public sealed partial class MainWindow
     /// </summary>
     private void UpdateEdgeOffsetAmount(Point point)
     {
-        if (_edgeOffsetEdge == null || ActiveObject == null) return;
+        if (_edgeOffsetEdges.Count == 0 || ActiveObject == null) return;
         // Drag distance from the click point on the edge widens the
         // offset symmetrically around the clicked edge.
         var distance = Distance(point, _dragStart);
