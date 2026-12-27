@@ -221,6 +221,70 @@ public static class MeshOps
     }
 
     /// <summary>
+    /// Connects selected vertices with new edges: any face containing two
+    /// selected vertices that are not already joined by an edge of that
+    /// face is split along the line between them, repeatedly, until no
+    /// such pair remains. Returns the created edges.
+    /// </summary>
+    public static List<(int A, int B)> ConnectVertices(MeshObject mesh,
+        IReadOnlyCollection<int> selected)
+    {
+        var created = new List<(int A, int B)>();
+        var selectedSet = selected.ToHashSet();
+        if (selectedSet.Count < 2) return created;
+
+        var changed = true;
+        while (changed)
+        {
+            changed = false;
+            for (var faceIndex = 0; faceIndex < mesh.Faces.Count; faceIndex++)
+            {
+                var face = mesh.Faces[faceIndex];
+                if (face.Length < 4) continue;
+                var positions = new List<int>();
+                for (var i = 0; i < face.Length; i++)
+                {
+                    if (selectedSet.Contains(face[i])) positions.Add(i);
+                }
+                if (positions.Count < 2) continue;
+
+                // Find a non-adjacent selected pair in this face.
+                var splitI = -1;
+                var splitJ = -1;
+                for (var a = 0; a < positions.Count && splitI < 0; a++)
+                {
+                    for (var b = a + 1; b < positions.Count; b++)
+                    {
+                        var i = positions[a];
+                        var j = positions[b];
+                        var adjacent = j == i + 1 ||
+                            (i == 0 && j == face.Length - 1);
+                        if (!adjacent)
+                        {
+                            splitI = i;
+                            splitJ = j;
+                            break;
+                        }
+                    }
+                }
+                if (splitI < 0) continue;
+
+                var first = new List<int>();
+                for (var i = splitI; i <= splitJ; i++) first.Add(face[i]);
+                var second = new List<int>();
+                for (var i = splitJ; i < face.Length; i++) second.Add(face[i]);
+                for (var i = 0; i <= splitI; i++) second.Add(face[i]);
+                mesh.Faces[faceIndex] = first.ToArray();
+                mesh.Faces.Add(second.ToArray());
+                created.Add(NormalizeEdge(face[splitI], face[splitJ]));
+                changed = true;
+                break;
+            }
+        }
+        return created;
+    }
+
+    /// <summary>
     /// Preview segments (local space) for a loop inserted through
     /// <paramref name="edge"/> at <paramref name="fraction"/> along it,
     /// without modifying the mesh.

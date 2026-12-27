@@ -2108,6 +2108,9 @@ public sealed partial class MainWindow
             case VirtualKey.Q:
                 SelectTool(Tool.Select);
                 break;
+            case VirtualKey.J:
+                ConnectVerticesActive();
+                break;
             case VirtualKey.W:
                 SelectTool(Tool.Move);
                 break;

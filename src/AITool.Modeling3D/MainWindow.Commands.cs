@@ -456,6 +456,34 @@ public sealed partial class MainWindow
         UpdateStatus("エッジオフセットをキャンセルしました。");
     }
 
+    /// <summary>
+    /// Connect-vertices tool (J): with multiple vertices selected, adds
+    /// edges connecting them across their faces.
+    /// </summary>
+    private void ConnectVerticesActive()
+    {
+        if (ActiveLocked()) return;
+        if (ActiveObject is not { } obj)
+        {
+            _ = ShowMessageAsync("オブジェクトが選択されていません。");
+            return;
+        }
+        if (_mode != ComponentMode.Vertex || _selectedVertices.Count < 2)
+        {
+            if (_mode != ComponentMode.Vertex)
+                SetComponentMode(ComponentMode.Vertex);
+            UpdateStatus(
+                "頂点を接続: 接続したい頂点を2つ以上選択してから J キーまたはメニューで実行してください。");
+            return;
+        }
+        var selected = _selectedVertices.ToArray();
+        var created = new List<(int A, int B)>();
+        Execute(() => created = MeshOps.ConnectVertices(obj, selected));
+        UpdateStatus(created.Count > 0
+            ? $"頂点を接続しました（{created.Count}エッジ追加）。"
+            : "接続できる頂点の組み合わせがありませんでした（同じフェース上の未接続の頂点が必要です）。");
+    }
+
     private bool EnsureFaceSelection()
     {
         if (ActiveLocked()) return false;
