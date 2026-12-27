@@ -241,10 +241,35 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// True while typing in a text/numeric input, so tool shortcuts
+    /// (Q/W/E/R/K/J/...) do not fire. Checks the event source and
+    /// the focused element, walking up through template parents
+    /// (NumberBox's inner TextBox included).
+    /// </summary>
+    private bool IsTextInputFocused(KeyRoutedEventArgs e)
+    {
+        static bool IsInput(DependencyObject? node)
+        {
+            while (node != null)
+            {
+                if (node is TextBox or NumberBox or PasswordBox or
+                    ComboBox or AutoSuggestBox)
+                    return true;
+                node = VisualTreeHelper.GetParent(node);
+            }
+            return false;
+        }
+        if (IsInput(e.OriginalSource as DependencyObject)) return true;
+        return _root.XamlRoot != null &&
+            IsInput(FocusManager.GetFocusedElement(_root.XamlRoot)
+                as DependencyObject);
+    }
+
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key != VirtualKey.Space) return;
-        if (FocusManager.GetFocusedElement() is TextBox or NumberBox) return;
+        if (IsTextInputFocused(e)) return;
         ToggleQuadView();
         e.Handled = true;
     }
@@ -2348,7 +2373,7 @@ public sealed partial class MainWindow
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (FocusManager.GetFocusedElement() is TextBox or NumberBox) return;
+        if (IsTextInputFocused(e)) return;
         var ctrl = Microsoft.UI.Input.InputKeyboardSource
             .GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
