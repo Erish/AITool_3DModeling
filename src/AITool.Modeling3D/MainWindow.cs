@@ -253,15 +253,19 @@ public sealed partial class MainWindow : Window
             Text = "モード:",
             VerticalAlignment = VerticalAlignment.Center,
         });
-        foreach (var (mode, label) in new[]
+        foreach (var (mode, label, icon) in new[]
                  {
-                     (ComponentMode.Object, "オブジェクト F8"),
-                     (ComponentMode.Vertex, "頂点 F9"),
-                     (ComponentMode.Edge, "エッジ F10"),
-                     (ComponentMode.Face, "フェース F11"),
+                     (ComponentMode.Object, "オブジェクト F8", Icons.ModeObject),
+                     (ComponentMode.Vertex, "頂点 F9", Icons.ModeVertex),
+                     (ComponentMode.Edge, "エッジ F10", Icons.ModeEdge),
+                     (ComponentMode.Face, "フェース F11", Icons.ModeFace),
                  })
         {
-            var button = new ToggleButton { Content = label, FontSize = 12 };
+            var button = new ToggleButton
+            {
+                Content = IconLabel(icon, label),
+                FontSize = 12,
+            };
             var captured = mode;
             button.Click += (_, _) => SetComponentMode(captured);
             _modeButtons[mode] = button;
@@ -375,6 +379,33 @@ public sealed partial class MainWindow : Window
         public const string Scale =
             "M1,15 L1,8 L3,8 L3,13 L8,13 L8,15 Z " +
             "M15,1 L15,8 L13,8 L13,3 L8,3 L8,1 Z";
+
+        // Component modes
+        public const string ModeObject =
+            "F0 M8,1 L14,4.5 L14,11.5 L8,15 L2,11.5 L2,4.5 Z " +
+            "M8,3.2 L4,5.5 L8,7.8 L12,5.5 Z " +
+            "M3.6,7 L7.2,9 L7.2,13 L3.6,11 Z " +
+            "M12.4,7 L8.8,9 L8.8,13 L12.4,11 Z";
+        public const string ModeVertex =
+            "M8,5.5 A2.5,2.5 0 1 1 8,10.5 A2.5,2.5 0 1 1 8,5.5 Z " +
+            "M1,1 A1.6,1.6 0 1 1 1,4.2 A1.6,1.6 0 1 1 1,1 Z " +
+            "M15,1 A1.6,1.6 0 1 1 15,4.2 A1.6,1.6 0 1 1 15,1 Z " +
+            "M1,11.8 A1.6,1.6 0 1 1 1,15 A1.6,1.6 0 1 1 1,11.8 Z " +
+            "M15,11.8 A1.6,1.6 0 1 1 15,15 A1.6,1.6 0 1 1 15,11.8 Z " +
+            "M2.4,3.4 L6,6.4 L5.2,7.4 L1.6,4.4 Z " +
+            "M13.6,3.4 L10,6.4 L10.8,7.4 L14.4,4.4 Z " +
+            "M2.4,12.6 L6,9.6 L5.2,8.6 L1.6,11.6 Z " +
+            "M13.6,12.6 L10,9.6 L10.8,8.6 L14.4,11.6 Z";
+        public const string ModeEdge =
+            "M3,11 A2.4,2.4 0 1 1 3,15.8 A2.4,2.4 0 1 1 3,11 Z " +
+            "M13,0.2 A2.4,2.4 0 1 1 13,5 A2.4,2.4 0 1 1 13,0.2 Z " +
+            "M4.6,11.8 L11.4,5 L12.6,6.2 L5.8,13 Z";
+        public const string ModeFace =
+            "M3,2 L13,2 L15,13 L1,13 Z " +
+            "M3,2 A1.7,1.7 0 1 1 3,5.4 A1.7,1.7 0 1 1 3,2 Z " +
+            "M13,2 A1.7,1.7 0 1 1 13,5.4 A1.7,1.7 0 1 1 13,2 Z " +
+            "M1,11.3 A1.7,1.7 0 1 1 1,14.7 A1.7,1.7 0 1 1 1,11.3 Z " +
+            "M15,11.3 A1.7,1.7 0 1 1 15,14.7 A1.7,1.7 0 1 1 15,11.3 Z";
 
         // Mesh edit
         public const string Extrude =
