@@ -1,6 +1,5 @@
 using System.Numerics;
 using AITool.Modeling3D.Core;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -19,17 +18,45 @@ namespace AITool.Modeling3D;
 /// - LMB drag on empty space: box select, Ctrl drag: snap 0.05
 /// - Wheel: zoom, MMB / RMB drag: pan, F: fit, Ctrl+A: select all
 /// Faces selected in the 3D view (face mode) are highlighted.
+///
+/// Performance: geometry lives in UV coordinates inside a transformed
+/// canvas, so pan/zoom only changes the transform. Face/edge/dot
+/// geometries are cached and rebuilt only when the mesh, UVs, materials
+/// or selection actually change (hash check); dragging UV points updates
+/// just the affected path segment endpoints, and dots are two batched
+/// paths instead of one element per vertex.
 /// </summary>
 public sealed partial class MainWindow
 {
     private Window? _uvWindow;
-    private Canvas? _uvCanvas;
+    private Canvas? _uvCanvas;       // screen space, receives pointer input
+    private Canvas? _uvWorld;        // UV space, transformed to screen
+    private Canvas? _uvMeshLayer;    // face fills + edges (cached)
+    private Canvas? _uvDotsLayer;    // UV points (cached, batched)
+    private Microsoft.UI.Xaml.Shapes.Path? _uvCheckerPath;
+    private Microsoft.UI.Xaml.Shapes.Path? _uvAreaFill;
+    private Microsoft.UI.Xaml.Shapes.Path? _uvAreaStroke;
+    private Microsoft.UI.Xaml.Shapes.Path? _uvGridPath;
+    private Microsoft.UI.Xaml.Shapes.Path? _uvEdgesPath;
+    private Rectangle? _uvBoxRect;
     private TextBlock? _uvStatus;
     private readonly HashSet<int> _uvSelection = new();
     private double _uvScale = 500;      // pixels per UV unit
     private Point _uvOffset = new(60, 60); // screen pos of UV (0,1) top-left
     private bool _uvFitted;
     private bool _uvChecker = true;
+
+    // Cached-geometry invalidation keys (0 = nothing built).
+    private int _uvMeshKey;
+    private int _uvDotsKey;
+    private double _uvDotsScale; // scale the dot size was built for
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _uvDotsResizeTimer;
+
+    // Path segment endpoints per vertex, for drag-time point updates.
+    private readonly Dictionary<int, List<(PathFigure? Figure,
+        LineSegment? Segment)>> _uvCornerRefs = new();
+    private readonly Dictionary<int, List<(PathFigure? Figure,
+        LineSegment? Segment, int Corner)>> _uvDotRefs = new();
 
     private enum UvDrag { None, Move, Box, Pan }
     private UvDrag _uvDrag = UvDrag.None;
@@ -96,23 +123,38 @@ public sealed partial class MainWindow
         checker.Toggled += (_, _) =>
         {
             _uvChecker = checker.IsOn;
-            DrawUvEditor();
+            ApplyUvCheckerVisibility();
         };
         toolbar.Children.Add(checker);
-        toolbar.Children.Add(UvButton("全体表示 (F)", () =>
-        {
-            _uvFitted = false;
-            DrawUvEditor();
-        }));
+        toolbar.Children.Add(UvButton("全体表示 (F)", FitUvView));
         Grid.SetRow(toolbar, 0);
         root.Children.Add(toolbar);
 
         _uvCanvas = new Canvas { Background = Brush(30, 30, 32) };
+        _uvWorld = new Canvas();
+        _uvCanvas.Children.Add(_uvWorld);
+        BuildUvStaticLayer();
+        _uvMeshLayer = new Canvas();
+        _uvWorld.Children.Add(_uvMeshLayer);
+        _uvDotsLayer = new Canvas();
+        _uvWorld.Children.Add(_uvDotsLayer);
+        _uvBoxRect = new Rectangle
+        {
+            Stroke = Brush(255, 160, 40),
+            StrokeThickness = 1,
+            Fill = new SolidColorBrush(Color.FromArgb(40, 255, 160, 40)),
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+        };
+        _uvCanvas.Children.Add(_uvBoxRect);
         _uvCanvas.PointerPressed += OnUvPointerPressed;
         _uvCanvas.PointerMoved += OnUvPointerMoved;
         _uvCanvas.PointerReleased += OnUvPointerReleased;
         _uvCanvas.PointerWheelChanged += OnUvPointerWheel;
-        _uvCanvas.SizeChanged += (_, _) => DrawUvEditor();
+        _uvCanvas.SizeChanged += (_, _) =>
+        {
+            if (!_uvFitted) FitUvView();
+        };
         Grid.SetRow(_uvCanvas, 1);
         root.Children.Add(_uvCanvas);
 
@@ -120,8 +162,6 @@ public sealed partial class MainWindow
         {
             FontSize = 11,
             Padding = new Thickness(8, 4, 8, 6),
-            Text = "左ドラッグ: UV移動 / 空きスペース: 範囲選択 / " +
-                   "ホイール: ズーム / 中・右ドラッグ: パン / Ctrl: 0.05スナップ",
         };
         Grid.SetRow(_uvStatus, 2);
         root.Children.Add(_uvStatus);
@@ -136,14 +176,26 @@ public sealed partial class MainWindow
         {
             _uvWindow = null;
             _uvCanvas = null;
+            _uvWorld = null;
+            _uvMeshLayer = null;
+            _uvDotsLayer = null;
+            _uvCheckerPath = null;
+            _uvAreaFill = null;
+            _uvAreaStroke = null;
+            _uvGridPath = null;
+            _uvEdgesPath = null;
+            _uvBoxRect = null;
             _uvStatus = null;
             _uvFitted = false;
+            _uvMeshKey = 0;
+            _uvDotsKey = 0;
+            _uvCornerRefs.Clear();
+            _uvDotRefs.Clear();
+            _uvDotsResizeTimer?.Stop();
+            _uvDotsResizeTimer = null;
         };
-        if (root is FrameworkElement element)
-        {
-            element.KeyDown += OnUvKeyDown;
-            element.IsTabStop = true;
-        }
+        root.KeyDown += OnUvKeyDown;
+        root.IsTabStop = true;
         _uvWindow.Activate();
         RefreshUvEditor();
     }
@@ -184,6 +236,8 @@ public sealed partial class MainWindow
         DrawUvEditor();
     }
 
+    // ---------- view transform ----------
+
     private Point UvToScreen(Vector2 uv) => new(
         _uvOffset.X + uv.X * _uvScale,
         _uvOffset.Y + (1 - uv.Y) * _uvScale);
@@ -192,68 +246,138 @@ public sealed partial class MainWindow
         (float)((point.X - _uvOffset.X) / _uvScale),
         (float)(1 - (point.Y - _uvOffset.Y) / _uvScale));
 
-    private void DrawUvEditor()
+    private void FitUvView()
     {
         if (_uvCanvas == null) return;
         var width = _uvCanvas.ActualWidth;
         var height = _uvCanvas.ActualHeight;
         if (width < 10 || height < 10) return;
-        if (!_uvFitted)
-        {
-            _uvScale = Math.Min(width, height) * 0.82;
-            _uvOffset = new Point(
-                (width - _uvScale) / 2, (height - _uvScale) / 2);
-            _uvFitted = true;
-        }
+        _uvScale = Math.Min(width, height) * 0.82;
+        _uvOffset = new Point((width - _uvScale) / 2, (height - _uvScale) / 2);
+        _uvFitted = true;
+        ApplyUvTransform();
+        ScheduleUvDotsResize();
+    }
 
-        _uvCanvas.Children.Clear();
-        var origin = UvToScreen(Vector2.Zero);
-        var corner = UvToScreen(Vector2.One);
-        var left = Math.Min(origin.X, corner.X);
-        var top = Math.Min(origin.Y, corner.Y);
-
-        // 0..1 area: checkerboard or flat, with 0.1 grid.
-        if (_uvChecker)
+    /// <summary>Pan/zoom: transform + stroke widths only, no rebuild.</summary>
+    private void ApplyUvTransform()
+    {
+        if (_uvWorld == null) return;
+        _uvWorld.RenderTransform = new MatrixTransform
         {
-            const int cells = 8;
-            var cell = _uvScale / cells;
-            for (var y = 0; y < cells; y++)
-            for (var x = 0; x < cells; x++)
-            {
-                if ((x + y) % 2 == 0) continue;
-                var rect = new Rectangle
-                {
-                    Width = cell,
-                    Height = cell,
-                    Fill = Brush(70, 70, 74),
-                };
-                Canvas.SetLeft(rect, left + x * cell);
-                Canvas.SetTop(rect, top + y * cell);
-                _uvCanvas.Children.Add(rect);
-            }
-        }
-        var area = new Rectangle
-        {
-            Width = _uvScale,
-            Height = _uvScale,
-            Stroke = Brush(200, 200, 200),
-            StrokeThickness = 1.5,
-            Fill = _uvChecker ? null : Brush(45, 45, 48),
+            Matrix = new Matrix(
+                _uvScale, 0, 0, -_uvScale,
+                _uvOffset.X, _uvOffset.Y + _uvScale),
         };
-        Canvas.SetLeft(area, left);
-        Canvas.SetTop(area, top);
-        _uvCanvas.Children.Add(area);
+        if (_uvEdgesPath != null)
+            _uvEdgesPath.StrokeThickness = 1.0 / _uvScale;
+        if (_uvGridPath != null)
+            _uvGridPath.StrokeThickness = 0.5 / _uvScale;
+        if (_uvAreaStroke != null)
+            _uvAreaStroke.StrokeThickness = 1.5 / _uvScale;
+    }
+
+    private void ApplyUvCheckerVisibility()
+    {
+        if (_uvCheckerPath != null)
+            _uvCheckerPath.Visibility = _uvChecker
+                ? Visibility.Visible : Visibility.Collapsed;
+        if (_uvAreaFill != null)
+            _uvAreaFill.Visibility = _uvChecker
+                ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>Checkerboard + grid + 0..1 border, built once in UV space.</summary>
+    private void BuildUvStaticLayer()
+    {
+        if (_uvWorld == null) return;
+
+        var checker = new PathGeometry();
+        const int cells = 8;
+        for (var y = 0; y < cells; y++)
+        for (var x = 0; x < cells; x++)
+        {
+            if ((x + y) % 2 == 0) continue;
+            checker.Figures.Add(SquareFigure(
+                x / (double)cells, y / (double)cells, 1.0 / cells));
+        }
+        _uvCheckerPath = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = checker,
+            Fill = Brush(70, 70, 74),
+            IsHitTestVisible = false,
+        };
+        _uvWorld.Children.Add(_uvCheckerPath);
+
+        _uvAreaFill = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = new PathGeometry { Figures = { SquareFigure(0, 0, 1) } },
+            Fill = Brush(45, 45, 48),
+            IsHitTestVisible = false,
+        };
+        _uvWorld.Children.Add(_uvAreaFill);
+
+        var grid = new PathGeometry();
         for (var i = 1; i < 10; i++)
         {
             var p = i / 10.0;
-            AddUvLine(UvToScreen(new Vector2((float)p, 0)),
-                UvToScreen(new Vector2((float)p, 1)), Brush(90, 90, 96), 0.5);
-            AddUvLine(UvToScreen(new Vector2(0, (float)p)),
-                UvToScreen(new Vector2(1, (float)p)), Brush(90, 90, 96), 0.5);
+            grid.Figures.Add(LineFigure(p, 0, p, 1));
+            grid.Figures.Add(LineFigure(0, p, 1, p));
         }
+        _uvGridPath = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = grid,
+            Stroke = Brush(90, 90, 96),
+            IsHitTestVisible = false,
+        };
+        _uvWorld.Children.Add(_uvGridPath);
+
+        _uvAreaStroke = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = new PathGeometry { Figures = { SquareFigure(0, 0, 1) } },
+            Stroke = Brush(200, 200, 200),
+            IsHitTestVisible = false,
+        };
+        _uvWorld.Children.Add(_uvAreaStroke);
+        ApplyUvCheckerVisibility();
+    }
+
+    private static PathFigure SquareFigure(double x, double y, double size)
+    {
+        var figure = new PathFigure
+        {
+            StartPoint = new Point(x, y),
+            IsClosed = true,
+        };
+        figure.Segments.Add(new LineSegment { Point = new Point(x + size, y) });
+        figure.Segments.Add(new LineSegment
+            { Point = new Point(x + size, y + size) });
+        figure.Segments.Add(new LineSegment { Point = new Point(x, y + size) });
+        return figure;
+    }
+
+    private static PathFigure LineFigure(double x1, double y1,
+        double x2, double y2)
+    {
+        var figure = new PathFigure { StartPoint = new Point(x1, y1) };
+        figure.Segments.Add(new LineSegment { Point = new Point(x2, y2) });
+        return figure;
+    }
+
+    // ---------- cached mesh / dot geometry ----------
+
+    private void DrawUvEditor()
+    {
+        if (_uvCanvas == null || _uvWorld == null) return;
+        if (!_uvFitted) FitUvView();
+        ApplyUvTransform();
 
         if (ActiveObject is not { } obj)
         {
+            _uvMeshLayer?.Children.Clear();
+            _uvDotsLayer?.Children.Clear();
+            _uvMeshKey = 0;
+            _uvDotsKey = 0;
             if (_uvStatus != null)
                 _uvStatus.Text = "オブジェクトが選択されていません";
             return;
@@ -261,7 +385,69 @@ public sealed partial class MainWindow
         UvOps.EnsureUvs(obj);
         _scene.EnsureMaterials();
 
-        // Face fills grouped by material slot; 3D-selected faces orange.
+        var meshKey = ComputeUvMeshKey(obj);
+        if (meshKey != _uvMeshKey)
+        {
+            RebuildUvMeshGeometry(obj);
+            _uvMeshKey = meshKey;
+            _uvDotsKey = 0; // dots follow the mesh
+        }
+        var dotsKey = ComputeUvDotsKey(obj);
+        if (dotsKey != _uvDotsKey)
+        {
+            RebuildUvDots(obj);
+            _uvDotsKey = dotsKey;
+        }
+        UpdateUvStatus(obj);
+    }
+
+    private int ComputeUvMeshKey(MeshObject obj)
+    {
+        var hash = new HashCode();
+        hash.Add(obj.Id);
+        hash.Add(obj.Vertices.Count);
+        hash.Add(obj.Faces.Count);
+        foreach (var uv in obj.Uvs)
+        {
+            hash.Add(uv.X);
+            hash.Add(uv.Y);
+        }
+        foreach (var face in obj.Faces)
+            foreach (var index in face)
+                hash.Add(index);
+        for (var i = 0; i < obj.Faces.Count; i++)
+            hash.Add(obj.FaceSlot(i));
+        foreach (var slot in obj.MaterialSlots)
+        {
+            var material = _scene.FindMaterial(slot);
+            if (material == null) continue;
+            hash.Add(material.R);
+            hash.Add(material.G);
+            hash.Add(material.B);
+        }
+        hash.Add(_mode);
+        if (_mode == ComponentMode.Face)
+            foreach (var face in _selectedFaces.OrderBy(i => i))
+                hash.Add(face);
+        return hash.ToHashCode();
+    }
+
+    private int ComputeUvDotsKey(MeshObject obj)
+    {
+        var hash = new HashCode();
+        hash.Add(obj.Id);
+        hash.Add(obj.Vertices.Count);
+        foreach (var index in _uvSelection.OrderBy(i => i))
+            hash.Add(index);
+        return hash.ToHashCode();
+    }
+
+    private void RebuildUvMeshGeometry(MeshObject obj)
+    {
+        if (_uvMeshLayer == null) return;
+        _uvMeshLayer.Children.Clear();
+        _uvCornerRefs.Clear();
+
         var fills = new Dictionary<int, PathGeometry>();
         var selectedFill = new PathGeometry();
         var edges = new PathGeometry();
@@ -269,121 +455,229 @@ public sealed partial class MainWindow
         {
             var face = obj.Faces[faceIndex];
             if (face.Length < 3) continue;
-            var figure = new PathFigure { IsClosed = true };
-            for (var i = 0; i < face.Length; i++)
-            {
-                var point = UvToScreen(obj.Uvs[face[i]]);
-                if (i == 0) figure.StartPoint = point;
-                else figure.Segments.Add(new LineSegment { Point = point });
-            }
             var isSelectedFace = _mode == ComponentMode.Face &&
                                  _selectedFaces.Contains(faceIndex);
+            PathGeometry fillGeometry;
             if (isSelectedFace)
             {
-                selectedFill.Figures.Add(figure);
+                fillGeometry = selectedFill;
             }
             else
             {
                 var slot = obj.FaceSlot(faceIndex);
                 if (!fills.TryGetValue(slot, out var geometry))
                     fills[slot] = geometry = new PathGeometry();
-                geometry.Figures.Add(figure);
+                fillGeometry = geometry;
             }
-            var edgeFigure = new PathFigure { IsClosed = true };
-            for (var i = 0; i < face.Length; i++)
-            {
-                var point = UvToScreen(obj.Uvs[face[i]]);
-                if (i == 0) edgeFigure.StartPoint = point;
-                else edgeFigure.Segments.Add(
-                    new LineSegment { Point = point });
-            }
-            edges.Figures.Add(edgeFigure);
+            fillGeometry.Figures.Add(UvFaceFigure(obj, face));
+            edges.Figures.Add(UvFaceFigure(obj, face));
         }
         foreach (var (slot, geometry) in fills)
         {
             var material = _scene.SlotMaterial(obj, slot);
-            _uvCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            _uvMeshLayer.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = geometry,
                 Fill = new SolidColorBrush(Color.FromArgb(110,
                     (byte)(Math.Clamp(material.R, 0, 1) * 255),
                     (byte)(Math.Clamp(material.G, 0, 1) * 255),
                     (byte)(Math.Clamp(material.B, 0, 1) * 255))),
+                IsHitTestVisible = false,
             });
         }
         if (selectedFill.Figures.Count > 0)
         {
-            _uvCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            _uvMeshLayer.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = selectedFill,
-                Fill = new SolidColorBrush(
-                    Color.FromArgb(140, 240, 140, 40)),
+                Fill = new SolidColorBrush(Color.FromArgb(140, 240, 140, 40)),
+                IsHitTestVisible = false,
             });
         }
-        _uvCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        _uvEdgesPath = new Microsoft.UI.Xaml.Shapes.Path
         {
             Data = edges,
             Stroke = Brush(170, 220, 255),
-            StrokeThickness = 1,
-        });
+            StrokeThickness = 1.0 / _uvScale,
+            IsHitTestVisible = false,
+        };
+        _uvMeshLayer.Children.Add(_uvEdgesPath);
+    }
 
-        // UV points (skip unselected dots on very dense meshes).
-        var showAll = obj.Vertices.Count <= 4000;
+    /// <summary>Face polygon in UV space; registers segment refs for drags.</summary>
+    private PathFigure UvFaceFigure(MeshObject obj, int[] face)
+    {
+        var figure = new PathFigure { IsClosed = true };
+        for (var i = 0; i < face.Length; i++)
+        {
+            var vertex = face[i];
+            var uv = obj.Uvs[vertex];
+            if (i == 0)
+            {
+                figure.StartPoint = new Point(uv.X, uv.Y);
+                AddUvCornerRef(vertex, figure, null);
+            }
+            else
+            {
+                var segment = new LineSegment { Point = new Point(uv.X, uv.Y) };
+                figure.Segments.Add(segment);
+                AddUvCornerRef(vertex, null, segment);
+            }
+        }
+        return figure;
+    }
+
+    private void AddUvCornerRef(int vertex, PathFigure? figure,
+        LineSegment? segment)
+    {
+        if (!_uvCornerRefs.TryGetValue(vertex, out var list))
+            _uvCornerRefs[vertex] = list = new();
+        list.Add((figure, segment));
+    }
+
+    private void RebuildUvDots(MeshObject obj)
+    {
+        if (_uvDotsLayer == null) return;
+        _uvDotsLayer.Children.Clear();
+        _uvDotRefs.Clear();
+        _uvDotsScale = _uvScale;
+
+        var normal = new PathGeometry();
+        var selected = new PathGeometry();
+        var showAll = obj.Vertices.Count <= 20000;
         for (var i = 0; i < obj.Vertices.Count; i++)
         {
-            var selected = _uvSelection.Contains(i);
-            if (!showAll && !selected) continue;
-            var point = UvToScreen(obj.Uvs[i]);
-            var dot = new Ellipse
-            {
-                Width = selected ? 8 : 5,
-                Height = selected ? 8 : 5,
-                Fill = selected ? Brush(255, 160, 40) : Brush(230, 230, 230),
-                Stroke = Brush(20, 20, 20),
-                StrokeThickness = 0.5,
-            };
-            Canvas.SetLeft(dot, point.X - dot.Width / 2);
-            Canvas.SetTop(dot, point.Y - dot.Height / 2);
-            _uvCanvas.Children.Add(dot);
+            var isSelected = _uvSelection.Contains(i);
+            if (!showAll && !isSelected) continue;
+            var radius = (isSelected ? 4.5 : 3.0) / _uvScale;
+            var figure = UvDotFigure(obj, i, radius);
+            (isSelected ? selected : normal).Figures.Add(figure);
         }
-
-        if (_uvDrag == UvDrag.Box)
+        if (normal.Figures.Count > 0)
         {
-            var box = new Rectangle
+            _uvDotsLayer.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
-                Width = Math.Abs(_uvDragCurrent.X - _uvDragStart.X),
-                Height = Math.Abs(_uvDragCurrent.Y - _uvDragStart.Y),
-                Stroke = Brush(255, 160, 40),
-                StrokeThickness = 1,
-                Fill = new SolidColorBrush(
-                    Color.FromArgb(40, 255, 160, 40)),
-            };
-            Canvas.SetLeft(box,
-                Math.Min(_uvDragStart.X, _uvDragCurrent.X));
-            Canvas.SetTop(box,
-                Math.Min(_uvDragStart.Y, _uvDragCurrent.Y));
-            _uvCanvas.Children.Add(box);
+                Data = normal,
+                Fill = Brush(230, 230, 230),
+                IsHitTestVisible = false,
+            });
         }
-
-        if (_uvStatus != null && _uvDrag == UvDrag.None)
+        if (selected.Figures.Count > 0)
         {
-            _uvStatus.Text =
-                $"{obj.Name}: 頂点 {obj.Vertices.Count} / 面 {obj.Faces.Count}" +
-                $" / UV選択 {_uvSelection.Count}" +
-                "   左ドラッグ: UV移動 / 空きスペース: 範囲選択 / " +
-                "ホイール: ズーム / 中・右ドラッグ: パン / Ctrl: 0.05スナップ";
+            _uvDotsLayer.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = selected,
+                Fill = Brush(255, 160, 40),
+                IsHitTestVisible = false,
+            });
         }
     }
 
-    private void AddUvLine(Point a, Point b, Brush brush, double thickness)
+    private PathFigure UvDotFigure(MeshObject obj, int vertex, double radius)
     {
-        _uvCanvas!.Children.Add(new Line
+        var uv = obj.Uvs[vertex];
+        var figure = new PathFigure { IsClosed = true };
+        // Square dot: corners (-r,-r), (r,-r), (r,r), (-r,r).
+        for (var corner = 0; corner < 4; corner++)
         {
-            X1 = a.X, Y1 = a.Y, X2 = b.X, Y2 = b.Y,
-            Stroke = brush,
-            StrokeThickness = thickness,
-        });
+            var point = DotCornerPoint(uv, radius, corner);
+            if (corner == 0)
+            {
+                figure.StartPoint = point;
+                AddUvDotRef(vertex, figure, null, corner);
+            }
+            else
+            {
+                var segment = new LineSegment { Point = point };
+                figure.Segments.Add(segment);
+                AddUvDotRef(vertex, null, segment, corner);
+            }
+        }
+        return figure;
     }
+
+    private static Point DotCornerPoint(Vector2 uv, double radius, int corner)
+    {
+        var dx = corner is 1 or 2 ? radius : -radius;
+        var dy = corner is 2 or 3 ? radius : -radius;
+        return new Point(uv.X + dx, uv.Y + dy);
+    }
+
+    private void AddUvDotRef(int vertex, PathFigure? figure,
+        LineSegment? segment, int corner)
+    {
+        if (!_uvDotRefs.TryGetValue(vertex, out var list))
+            _uvDotRefs[vertex] = list = new();
+        list.Add((figure, segment, corner));
+    }
+
+    /// <summary>Updates only the path points of the given vertices.</summary>
+    private void UpdateUvPoints(MeshObject obj, IEnumerable<int> vertices)
+    {
+        foreach (var vertex in vertices)
+        {
+            var uv = obj.Uvs[vertex];
+            var point = new Point(uv.X, uv.Y);
+            if (_uvCornerRefs.TryGetValue(vertex, out var corners))
+            {
+                foreach (var (figure, segment) in corners)
+                {
+                    if (figure != null) figure.StartPoint = point;
+                    if (segment != null) segment.Point = point;
+                }
+            }
+            if (_uvDotRefs.TryGetValue(vertex, out var dots))
+            {
+                var radius = (_uvSelection.Contains(vertex) ? 4.5 : 3.0) /
+                             _uvDotsScale;
+                foreach (var (figure, segment, corner) in dots)
+                {
+                    var dotPoint = DotCornerPoint(uv, radius, corner);
+                    if (figure != null) figure.StartPoint = dotPoint;
+                    if (segment != null) segment.Point = dotPoint;
+                }
+            }
+        }
+    }
+
+    /// <summary>Dot size follows zoom, resized once zooming settles.</summary>
+    private void ScheduleUvDotsResize()
+    {
+        if (Math.Abs(_uvScale - _uvDotsScale) / _uvDotsScale < 0.25)
+            return;
+        _uvDotsResizeTimer ??= CreateUvDotsResizeTimer();
+        _uvDotsResizeTimer.Stop();
+        _uvDotsResizeTimer.Start();
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateUvDotsResizeTimer()
+    {
+        var timer = Microsoft.UI.Dispatching.DispatcherQueue
+            .GetForCurrentThread().CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(150);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            if (ActiveObject is { } obj && _uvWindow != null)
+            {
+                RebuildUvDots(obj);
+                _uvDotsKey = ComputeUvDotsKey(obj);
+            }
+        };
+        return timer;
+    }
+
+    private void UpdateUvStatus(MeshObject obj)
+    {
+        if (_uvStatus == null || _uvDrag != UvDrag.None) return;
+        _uvStatus.Text =
+            $"{obj.Name}: 頂点 {obj.Vertices.Count} / 面 {obj.Faces.Count}" +
+            $" / UV選択 {_uvSelection.Count}" +
+            "   左ドラッグ: UV移動 / 空きスペース: 範囲選択 / " +
+            "ホイール: ズーム / 中・右ドラッグ: パン / Ctrl: 0.05スナップ";
+    }
+
+    // ---------- pointer interaction ----------
 
     private int? PickUvPoint(Point point)
     {
@@ -393,12 +687,12 @@ public sealed partial class MainWindow
         for (var i = 0; i < obj.Vertices.Count; i++)
         {
             var p = UvToScreen(obj.Uvs[i]);
-            var distance = Math.Sqrt(
-                (p.X - point.X) * (p.X - point.X) +
-                (p.Y - point.Y) * (p.Y - point.Y));
-            if (distance < bestDistance)
+            var dx = p.X - point.X;
+            var dy = p.Y - point.Y;
+            var distance = dx * dx + dy * dy;
+            if (distance < bestDistance * bestDistance)
             {
-                bestDistance = distance;
+                bestDistance = Math.Sqrt(distance);
                 best = i;
             }
         }
@@ -459,7 +753,7 @@ public sealed partial class MainWindow
                     _uvOffset.X + point.X - _uvDragStart.X,
                     _uvOffset.Y + point.Y - _uvDragStart.Y);
                 _uvDragStart = point;
-                DrawUvEditor();
+                ApplyUvTransform();
                 break;
             case UvDrag.Move:
                 if (ActiveObject is not { } obj || obj.Locked) break;
@@ -481,10 +775,19 @@ public sealed partial class MainWindow
                     }
                     obj.Uvs[index] = uv;
                 }
-                DrawUvEditor();
+                UpdateUvPoints(obj, _uvDragStartUvs.Keys);
                 break;
             case UvDrag.Box:
-                DrawUvEditor();
+                if (_uvBoxRect != null)
+                {
+                    _uvBoxRect.Visibility = Visibility.Visible;
+                    _uvBoxRect.Width = Math.Abs(point.X - _uvDragStart.X);
+                    _uvBoxRect.Height = Math.Abs(point.Y - _uvDragStart.Y);
+                    Canvas.SetLeft(_uvBoxRect,
+                        Math.Min(_uvDragStart.X, point.X));
+                    Canvas.SetTop(_uvBoxRect,
+                        Math.Min(_uvDragStart.Y, point.Y));
+                }
                 break;
         }
         e.Handled = true;
@@ -497,13 +800,17 @@ public sealed partial class MainWindow
         switch (_uvDrag)
         {
             case UvDrag.Move:
-                if (_uvDragMoved)
+                if (_uvDragMoved && ActiveObject is { } moved)
                 {
                     _dirty = true;
+                    // Geometry already reflects the drag; keep the cache.
+                    _uvMeshKey = ComputeUvMeshKey(moved);
                     RefreshAll();
                 }
                 break;
             case UvDrag.Box:
+                if (_uvBoxRect != null)
+                    _uvBoxRect.Visibility = Visibility.Collapsed;
                 if (_uvDragMoved && ActiveObject is { } obj)
                 {
                     var minX = Math.Min(_uvDragStart.X, point.X);
@@ -538,7 +845,8 @@ public sealed partial class MainWindow
         _uvOffset = new Point(
             _uvOffset.X + point.X - after.X,
             _uvOffset.Y + point.Y - after.Y);
-        DrawUvEditor();
+        ApplyUvTransform();
+        ScheduleUvDotsResize();
         e.Handled = true;
     }
 
@@ -550,8 +858,7 @@ public sealed partial class MainWindow
         switch (e.Key)
         {
             case VirtualKey.F:
-                _uvFitted = false;
-                DrawUvEditor();
+                FitUvView();
                 e.Handled = true;
                 break;
             case VirtualKey.A when ctrl:
