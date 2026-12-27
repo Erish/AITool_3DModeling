@@ -33,6 +33,7 @@ public static class ProjectFile
         public double[] MaterialColor { get; set; } = { 0.8, 0.8, 0.8 };
         public bool Visible { get; set; } = true;
         public bool SmoothShading { get; set; }
+        public bool Locked { get; set; }
     }
 
     private static readonly JsonSerializerOptions Options = new()
@@ -60,6 +61,7 @@ public static class ProjectFile
                 MaterialColor = new[] { o.Material.R, o.Material.G, o.Material.B },
                 Visible = o.Visible,
                 SmoothShading = o.SmoothShading,
+                Locked = o.Locked,
             }).ToList(),
         };
         return JsonSerializer.Serialize(dto, Options);
@@ -91,6 +93,7 @@ public static class ProjectFile
                 },
                 Visible = o.Visible,
                 SmoothShading = o.SmoothShading,
+                Locked = o.Locked,
             });
         }
         return scene;

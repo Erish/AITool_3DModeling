@@ -59,6 +59,9 @@ public sealed class MeshObject
     public bool Visible { get; set; } = true;
     public bool SmoothShading { get; set; }
 
+    /// <summary>Edit lock: locked objects cannot be transformed or mesh-edited.</summary>
+    public bool Locked { get; set; }
+
     public MeshObject Clone() => new()
     {
         Id = Id,
@@ -72,6 +75,7 @@ public sealed class MeshObject
         Material = Material.Clone(),
         Visible = Visible,
         SmoothShading = SmoothShading,
+        Locked = Locked,
     };
 
     /// <summary>Local-to-world matrix (row-vector convention, as in System.Numerics).</summary>

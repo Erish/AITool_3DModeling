@@ -1145,9 +1145,11 @@ public sealed partial class MainWindow
         if (_dragAxis == Axis.None && !_dragUniformScale)
             _dragAxis = _axisConstraint;
         _dragCenter = SelectionCenter();
-        _dragObjectStart = SelectedObjects.ToDictionary(
+        _dragObjectStart = SelectedObjects.Where(o => !o.Locked).ToDictionary(
             o => o.Id, o => (o.Position, o.RotationDegrees, o.Scale));
-        _dragVertexStart = ActiveObject?.Vertices.ToList() ?? new List<Vector3>();
+        _dragVertexStart = ActiveObject is { Locked: false } active
+            ? active.Vertices.ToList()
+            : new List<Vector3>();
     }
 
     private void OnViewportPointerMoved(ViewKind view, PointerRoutedEventArgs e)

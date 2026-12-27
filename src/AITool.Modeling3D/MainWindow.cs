@@ -90,7 +90,6 @@ public sealed partial class MainWindow : Window
     private readonly NumberBox[] _scaleBoxes = new NumberBox[3];
     private Border _materialSwatch = null!;
     private ToggleSwitch _smoothToggle = null!;
-    private ToggleSwitch _visibleToggle = null!;
     private readonly Dictionary<Tool, ToggleButton> _toolButtons = new();
     private readonly Dictionary<ComponentMode, ToggleButton> _modeButtons = new();
     private bool _refreshingPanel;
@@ -533,14 +532,6 @@ public sealed partial class MainWindow : Window
         page1.Children.Add(TransformRow("スケール", _scaleBoxes,
             () => ApplyTransformFromPanel()));
 
-        _visibleToggle = new ToggleSwitch { Header = "表示", FontSize = 12 };
-        _visibleToggle.Toggled += (_, _) =>
-        {
-            if (_refreshingPanel || ActiveObject is not { } obj) return;
-            Execute(() => obj.Visible = _visibleToggle.IsOn);
-        };
-        page1.Children.Add(_visibleToggle);
-
         _statsText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
         page1.Children.Add(_statsText);
 
@@ -578,7 +569,7 @@ public sealed partial class MainWindow : Window
         };
         _smoothToggle.Toggled += (_, _) =>
         {
-            if (_refreshingPanel || ActiveObject is not { } obj) return;
+            if (_refreshingPanel || ActiveObject is not { } obj || obj.Locked) return;
             Execute(() => obj.SmoothShading = _smoothToggle.IsOn);
         };
         page2.Children.Add(_smoothToggle);
@@ -756,12 +747,51 @@ public sealed partial class MainWindow : Window
             _outliner.Items.Clear();
             foreach (var obj in _scene.Objects)
             {
+                var row = new Grid { ColumnSpacing = 2 };
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                    { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                    { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                    { Width = GridLength.Auto });
+                var name = new TextBlock
+                {
+                    Text = $"{obj.Name}  ({obj.Vertices.Count}頂点 / {obj.Faces.Count}面)",
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Opacity = obj.Visible ? 1.0 : 0.45,
+                };
+                Grid.SetColumn(name, 0);
+                row.Children.Add(name);
+                var captured = obj;
+                var lockButton = OutlinerIconButton(
+                    obj.Locked ? "\uE72E" : "\uE785",
+                    obj.Locked ? "編集ロック解除" : "編集ロック",
+                    obj.Locked ? 1.0 : 0.45,
+                    obj.Locked ? Colors.Orange : Colors.White,
+                    () => Execute(() =>
+                    {
+                        captured.Locked = !captured.Locked;
+                        if (captured.Locked) ClearComponentSelection();
+                    }));
+                Grid.SetColumn(lockButton, 1);
+                row.Children.Add(lockButton);
+                var eyeButton = OutlinerIconButton(
+                    obj.Visible ? "\uE890" : "\uE891",
+                    obj.Visible ? "非表示" : "表示",
+                    obj.Visible ? 1.0 : 0.45,
+                    Colors.White,
+                    () => Execute(() => captured.Visible = !captured.Visible));
+                Grid.SetColumn(eyeButton, 2);
+                row.Children.Add(eyeButton);
+
                 var item = new ListViewItem
                 {
-                    Content = $"{(obj.Visible ? "◉" : "○")} {obj.Name}" +
-                              $"  ({obj.Vertices.Count}頂点 / {obj.Faces.Count}面)",
+                    Content = row,
                     Tag = obj.Id,
                     FontSize = 12,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 };
                 _outliner.Items.Add(item);
                 if (_selectedObjects.Contains(obj.Id))
@@ -772,6 +802,49 @@ public sealed partial class MainWindow : Window
         {
             _refreshingPanel = false;
         }
+    }
+
+    private Button OutlinerIconButton(string glyph, string tooltip,
+        double opacity, Windows.UI.Color color, Action action)
+    {
+        var button = new Button
+        {
+            Content = new FontIcon
+            {
+                Glyph = glyph,
+                FontSize = 13,
+                Foreground = new SolidColorBrush(color),
+            },
+            Width = 28,
+            Height = 24,
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Opacity = opacity,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(button, tooltip);
+        // Toggling an icon must not change the outliner selection: snapshot
+        // it on press (before the ListView reacts) and restore on click.
+        HashSet<Guid>? savedSelection = null;
+        Guid? savedActive = null;
+        button.PointerPressed += (_, _) =>
+        {
+            savedSelection = new HashSet<Guid>(_selectedObjects);
+            savedActive = _activeObjectId;
+        };
+        button.Click += (_, _) =>
+        {
+            if (savedSelection != null)
+            {
+                _selectedObjects.Clear();
+                _selectedObjects.UnionWith(savedSelection);
+                _activeObjectId = savedActive;
+            }
+            action();
+        };
+        return button;
     }
 
     private void OnOutlinerSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -812,9 +885,7 @@ public sealed partial class MainWindow : Window
                     (byte)(Math.Clamp(obj.Material.G, 0, 1) * 255),
                     (byte)(Math.Clamp(obj.Material.B, 0, 1) * 255)));
             _smoothToggle.IsOn = obj?.SmoothShading ?? false;
-            _visibleToggle.IsOn = obj?.Visible ?? false;
             _smoothToggle.IsEnabled = obj != null;
-            _visibleToggle.IsEnabled = obj != null;
             var totalVertices = _scene.Objects.Sum(o => o.Vertices.Count);
             var totalTriangles = _scene.Objects.Sum(o => o.TriangleCount);
             _statsText.Text =
@@ -847,7 +918,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyTransformFromPanel()
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || obj.Locked) return;
         // Panel edits are continuous; record one history entry per edit burst
         // is overkill here, so apply directly and mark dirty.
         obj.Position = ReadBoxes(_positionBoxes, obj.Position);
@@ -860,7 +931,7 @@ public sealed partial class MainWindow : Window
 
     private void RenameActiveObject()
     {
-        if (_refreshingPanel || ActiveObject is not { } obj) return;
+        if (_refreshingPanel || ActiveObject is not { } obj || obj.Locked) return;
         var name = _nameBox.Text.Trim();
         if (name.Length == 0 || name == obj.Name) return;
         Execute(() => obj.Name = _scene.UniqueName(name));
@@ -868,7 +939,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowMaterialColorPicker()
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || obj.Locked) return;
         var picker = new ColorPicker
         {
             Color = Color.FromArgb(255,

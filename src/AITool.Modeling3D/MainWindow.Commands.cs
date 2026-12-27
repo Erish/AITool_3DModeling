@@ -158,6 +158,7 @@ public sealed partial class MainWindow
                 clone.Id = Guid.NewGuid();
                 clone.Name = _scene.UniqueName(source.Name);
                 clone.Position += new Vector3(0.5f, 0, 0);
+                clone.Locked = false;
                 _scene.Objects.Add(clone);
                 _selectedObjects.Add(clone.Id);
                 _activeObjectId = clone.Id;
@@ -168,6 +169,10 @@ public sealed partial class MainWindow
 
     private void DeleteSelected()
     {
+        if (_mode == ComponentMode.Object
+                ? BlockIfLocked(SelectedObjects)
+                : ActiveLocked())
+            return;
         switch (_mode)
         {
             case ComponentMode.Object:
@@ -252,6 +257,16 @@ public sealed partial class MainWindow
         RefreshAll();
     }
 
+    private bool BlockIfLocked(IEnumerable<MeshObject> objects)
+    {
+        if (!objects.Any(o => o.Locked)) return false;
+        UpdateStatus("編集ロック中のオブジェクトは編集できません。アウトライナの鍵アイコンで解除してください。");
+        return true;
+    }
+
+    private bool ActiveLocked() =>
+        ActiveObject is { Locked: true } && BlockIfLocked(new[] { ActiveObject });
+
     // ---------- mesh operations ----------
 
     private async Task ExtrudeAsync()
@@ -284,6 +299,7 @@ public sealed partial class MainWindow
 
     private bool EnsureFaceSelection()
     {
+        if (ActiveLocked()) return false;
         if (ActiveObject == null)
         {
             _ = ShowMessageAsync("オブジェクトが選択されていません。");
@@ -301,7 +317,7 @@ public sealed partial class MainWindow
 
     private void SubdivideActive()
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || ActiveLocked()) return;
         Execute(() =>
         {
             MeshOps.Subdivide(obj);
@@ -311,13 +327,13 @@ public sealed partial class MainWindow
 
     private void FlipActive()
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || ActiveLocked()) return;
         Execute(() => MeshOps.FlipNormals(obj));
     }
 
     private void TriangulateActive()
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || ActiveLocked()) return;
         Execute(() =>
         {
             MeshOps.Triangulate(obj);
@@ -327,7 +343,7 @@ public sealed partial class MainWindow
 
     private async Task MergeAsync()
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || ActiveLocked()) return;
         var threshold = await ShowNumberDialogAsync("頂点をマージ",
             "しきい値 (m)", 0.001, 0, 1);
         if (threshold is not { } value) return;
@@ -342,12 +358,13 @@ public sealed partial class MainWindow
 
     private void MirrorActive(Axis axis)
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || ActiveLocked()) return;
         Execute(() => MeshOps.Mirror(obj, axis));
     }
 
     private void SeparateSelectedFaces()
     {
+        if (ActiveLocked()) return;
         if (ActiveObject is not { } obj || _selectedFaces.Count == 0)
         {
             _ = ShowMessageAsync("分離するフェースをフェースモードで選択してください。");
@@ -369,6 +386,7 @@ public sealed partial class MainWindow
     private void CombineSelected()
     {
         var objects = SelectedObjects;
+        if (BlockIfLocked(objects)) return;
         if (objects.Count < 2)
         {
             _ = ShowMessageAsync("結合するオブジェクトを2つ以上選択してください。");
@@ -387,7 +405,7 @@ public sealed partial class MainWindow
 
     private void CenterOriginActive()
     {
-        if (ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj || ActiveLocked()) return;
         Execute(() => MeshOps.CenterOrigin(obj));
     }
 
