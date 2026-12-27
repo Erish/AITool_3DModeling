@@ -964,6 +964,31 @@ public sealed partial class MainWindow
                 }
             }
         }
+        if (_tool == Tool.Scale)
+        {
+            // Two-axis plane handles at the 90-degree corners
+            // between each pair of axes (XY / YZ / XZ).
+            foreach (var (dirA, dirB, color) in new[]
+                     {
+                         (Vector3.UnitX, Vector3.UnitY,
+                             new Rgb(0.85, 0.75, 0.2)),
+                         (Vector3.UnitY, Vector3.UnitZ,
+                             new Rgb(0.2, 0.8, 0.75)),
+                         (Vector3.UnitX, Vector3.UnitZ,
+                             new Rgb(0.8, 0.35, 0.85)),
+                     })
+            {
+                var corner = center + (dirA + dirB) * (length * 0.55f);
+                var drawColor = color.ToVector4();
+                AddOverlayLine(overlayLines, cam,
+                    center + dirA * (length * 0.55f), corner, drawColor);
+                AddOverlayLine(overlayLines, cam,
+                    center + dirB * (length * 0.55f), corner, drawColor);
+                if (Project(cam, corner) is { } p)
+                    AddOverlaySquare(overlayTriangles, cam, p.X, p.Y, 5,
+                        drawColor);
+            }
+        }
         if (Project(cam, center) is { } centerPoint)
         {
             // The scale tool's center handle scales uniformly on all axes.
@@ -1224,6 +1249,22 @@ public sealed partial class MainWindow
         var center = SelectionCenter();
         var length = GizmoLength(cam);
         if (Project(cam, center) is not { } centerPoint) return Axis.None;
+        if (_tool == Tool.Scale)
+        {
+            foreach (var (axis, dirA, dirB) in new[]
+                     {
+                         (Axis.XY, Vector3.UnitX, Vector3.UnitY),
+                         (Axis.YZ, Vector3.UnitY, Vector3.UnitZ),
+                         (Axis.XZ, Vector3.UnitX, Vector3.UnitZ),
+                     })
+            {
+                var corner = center + (dirA + dirB) * (length * 0.55f);
+                if (Project(cam, corner) is not { } p) continue;
+                var dx = point.X - p.X;
+                var dy = point.Y - p.Y;
+                if (dx * dx + dy * dy <= 12 * 12) return axis;
+            }
+        }
         var best = Axis.None;
         var bestDistance = 14.0;
         foreach (var (axis, direction) in new[]
@@ -1834,6 +1875,9 @@ public sealed partial class MainWindow
         Axis.X => Vector3.UnitX,
         Axis.Y => Vector3.UnitY,
         Axis.Z => Vector3.UnitZ,
+        Axis.XY => Vector3.Normalize(Vector3.UnitX + Vector3.UnitY),
+        Axis.YZ => Vector3.Normalize(Vector3.UnitY + Vector3.UnitZ),
+        Axis.XZ => Vector3.Normalize(Vector3.UnitX + Vector3.UnitZ),
         _ => Vector3.Zero,
     };
 
@@ -1957,6 +2001,9 @@ public sealed partial class MainWindow
             Axis.X => new Vector3(factor, 1, 1),
             Axis.Y => new Vector3(1, factor, 1),
             Axis.Z => new Vector3(1, 1, factor),
+            Axis.XY => new Vector3(factor, factor, 1),
+            Axis.YZ => new Vector3(1, factor, factor),
+            Axis.XZ => new Vector3(factor, 1, factor),
             _ => new Vector3(factor, factor, factor),
         };
 

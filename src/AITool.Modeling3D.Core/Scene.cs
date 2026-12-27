@@ -22,6 +22,10 @@ public enum Axis
     X,
     Y,
     Z,
+    // Two-axis (plane) scale handles between each pair of axes.
+    XY,
+    YZ,
+    XZ,
 }
 
 public sealed class MaterialDef
