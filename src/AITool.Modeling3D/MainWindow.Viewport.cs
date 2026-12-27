@@ -2046,7 +2046,18 @@ public sealed partial class MainWindow
     {
         var items = RingItems();
         if (item < 0 || item >= items.Length) return;
+        // Like a normal left click: select the object under the pointer
+        // (the ring center, where the right button was pressed) before
+        // applying the chosen mode/tool. Clicking empty space keeps the
+        // current selection, and re-selecting the active object keeps its
+        // component selection.
+        if (PickObject(_ringMenuView, _ringMenuCenter) is { } hit &&
+            hit.Object.Id != _activeObjectId)
+        {
+            SelectObject(hit.Object.Id, additive: false);
+        }
         items[item].Action();
+        RefreshAll();
     }
 
     private void DrawRingMenu()
