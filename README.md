@@ -35,6 +35,10 @@ Blender のような 3D モデリングアプリ（Windows / WinUI 3）。
 - **モディファイア**: 非破壊スタック（右ペイン「モディファイア」タブ）。
   ミラー（原点を通る X/Y/Z 平面で反転、平面上の頂点をマージ、有効/無効、
   並び替え、適用で焼き込み）。描画・ポリゴン数・FBX 書き出しは評価後の形状
+- **Pythonプラグイン**: IronPython 組み込み（外部 Python 不要）。
+  `%LocalAppData%\AITool.Modeling3D\plugins` の .py が起動時に読み込まれ、
+  `register(api)` で登録したオペレーターが「プラグイン」メニューに並ぶ。
+  詳細は [plugins/README.md](plugins/README.md)
 - **履歴**: 元に戻す / やり直し（最大 60 ステップ）
 - **ファイル**: FBX のインポート/書き出し、`.ai3d` プロジェクト保存
 

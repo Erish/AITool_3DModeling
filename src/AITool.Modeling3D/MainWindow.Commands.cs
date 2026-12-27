@@ -104,6 +104,8 @@ public sealed partial class MainWindow
         }));
         bar.Items.Add(view);
 
+        bar.Items.Add(BuildPluginMenu());
+
         var help = new MenuBarItem { Title = "ヘルプ" };
         help.Items.Add(MenuItem("操作ガイド (Maya式 / Unity座標)",
             () => _ = ShowHelpAsync()));
@@ -887,6 +889,13 @@ public sealed partial class MainWindow
                 "読み込みはバイナリ/ASCII 両対応 (メッシュ・UV・マテリアル・変換。" +
                 "スキニング/アニメーションは対象外)。\n" +
                 "作業中データは .ai3d プロジェクト形式で保存できます。\n\n" +
+                "■ Pythonプラグイン\n" +
+                "プラグインフォルダの .py ファイルが起動時に読み込まれ、" +
+                "register(api) で登録したオペレーターが「プラグイン」" +
+                "メニューに表示されます（IronPython組み込み、外部Python" +
+                "不要）。api.create_primitive / add_mesh / objects / " +
+                "active_object / register_operator などが使えます。" +
+                "詳細はリポジトリの plugins/README.md を参照。\n\n" +
                 "■ 描画デバイス\n" +
                 (_gpu.IsAvailable
                     ? _gpu.DeviceInfo

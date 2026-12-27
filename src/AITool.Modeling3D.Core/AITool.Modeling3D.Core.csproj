@@ -8,4 +8,9 @@
     <Description>Platform-independent 3D modeling core (scene, primitives, mesh operations, FBX import/export, history, project file) for AITool 3DModeling. Unity coordinate system (Y-up, left-handed).</Description>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Embedded Python for the plugin system (no external Python needed). -->
+    <PackageReference Include="IronPython" Version="3.4.2" />
+  </ItemGroup>
+
 </Project>

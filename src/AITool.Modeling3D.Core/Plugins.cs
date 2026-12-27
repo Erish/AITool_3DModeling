@@ -1,0 +1,389 @@
+using System.Collections;
+using System.Numerics;
+using System.Text;
+using IronPython.Hosting;
+using Microsoft.Scripting.Hosting;
+
+namespace AITool.Modeling3D.Core;
+
+/// <summary>
+/// Python plugin system (IronPython, embedded - no external Python needed).
+///
+/// A plugin is a .py file in the plugins folder. On load it runs with a
+/// global `api` object; if it defines `register(api)` that is called too.
+/// Plugins add menu commands with `api.register_operator(label, func)`,
+/// where func receives the same api. Operators run inside the app's
+/// undo history. Plugins run with full trust, like Blender add-ons.
+///
+/// Example:
+///   def make_ring(api):
+///       for i in range(8):
+///           cube = api.create_primitive("cube")
+///           cube.position = (i * 1.5, 0, 0)
+///   def register(api):
+///       api.register_operator("キューブを8個並べる", make_ring)
+/// </summary>
+public sealed class PluginHost
+{
+    public sealed record Operator(string Label, string PluginName, Action Run);
+
+    private readonly Func<PluginApi> _apiFactory;
+    private readonly Action<string> _log;
+    private ScriptEngine? _engine;
+    private MemoryStream? _output;
+    private StreamWriter? _outputWriter;
+
+    public List<Operator> Operators { get; } = new();
+    public List<string> Errors { get; } = new();
+
+    public PluginHost(Func<PluginApi> apiFactory, Action<string> log)
+    {
+        _apiFactory = apiFactory;
+        _log = log;
+    }
+
+    private ScriptEngine Engine
+    {
+        get
+        {
+            if (_engine != null) return _engine;
+            _engine = Python.CreateEngine();
+            _output = new MemoryStream();
+            _outputWriter = new StreamWriter(_output, new UTF8Encoding(false))
+                { AutoFlush = true };
+            _engine.Runtime.IO.SetOutput(_output, _outputWriter);
+            _engine.Runtime.IO.SetErrorOutput(_output, _outputWriter);
+            return _engine;
+        }
+    }
+
+    /// <summary>Loads every *.py in the directory (sorted by name).</summary>
+    public void LoadDirectory(string directory)
+    {
+        Operators.Clear();
+        Errors.Clear();
+        // Fresh engine so reloads pick up edited code.
+        _engine = null;
+        if (!Directory.Exists(directory)) return;
+        foreach (var file in Directory.GetFiles(directory, "*.py")
+                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        {
+            LoadFile(file);
+        }
+    }
+
+    /// <summary>Runs one plugin/script file. Returns true on success.</summary>
+    public bool LoadFile(string path)
+    {
+        var pluginName = Path.GetFileNameWithoutExtension(path);
+        try
+        {
+            var api = _apiFactory();
+            api.Host = this;
+            api.PluginName = pluginName;
+            var scope = Engine.CreateScope();
+            scope.SetVariable("api", api);
+            var source = Engine.CreateScriptSourceFromFile(path);
+            source.Execute(scope);
+            FlushOutput(pluginName);
+            if (scope.TryGetVariable("register", out object register))
+            {
+                Engine.Operations.Invoke(register, api);
+                FlushOutput(pluginName);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            var message = FormatError(ex);
+            Errors.Add($"{pluginName}: {message}");
+            _log($"プラグインエラー ({pluginName}): {message}");
+            return false;
+        }
+    }
+
+    /// <summary>Runs a registered operator, reporting errors to the log.</summary>
+    public void RunOperator(Operator op)
+    {
+        try
+        {
+            op.Run();
+            FlushOutput(op.PluginName);
+        }
+        catch (Exception ex)
+        {
+            var message = FormatError(ex);
+            Errors.Add($"{op.PluginName}: {message}");
+            _log($"プラグインエラー ({op.PluginName}): {message}");
+            throw;
+        }
+    }
+
+    internal void AddOperator(string label, string pluginName, object function)
+    {
+        Operators.Add(new Operator(label, pluginName, () =>
+        {
+            var api = _apiFactory();
+            api.Host = this;
+            api.PluginName = pluginName;
+            Engine.Operations.Invoke(function, api);
+        }));
+    }
+
+    private void FlushOutput(string pluginName)
+    {
+        if (_output == null || _output.Length == 0) return;
+        _outputWriter?.Flush();
+        var text = Encoding.UTF8.GetString(_output.ToArray()).Trim();
+        _output.SetLength(0);
+        if (text.Length > 0) _log($"[{pluginName}] {text}");
+    }
+
+    private string FormatError(Exception ex)
+    {
+        try
+        {
+            return Engine.GetService<ExceptionOperations>()
+                .FormatException(ex).Trim();
+        }
+        catch
+        {
+            return ex.Message;
+        }
+    }
+}
+
+/// <summary>The `api` object handed to Python plugins (snake_case).</summary>
+public sealed class PluginApi
+{
+    private readonly Func<SceneDocument> _scene;
+    private readonly Func<MeshObject?> _active;
+    private readonly Func<IReadOnlyList<MeshObject>> _selected;
+    private readonly Action<MeshObject> _select;
+    private readonly Action<string> _log;
+
+    internal PluginHost? Host { get; set; }
+    internal string PluginName { get; set; } = "";
+
+    public PluginApi(
+        Func<SceneDocument> scene,
+        Func<MeshObject?> active,
+        Func<IReadOnlyList<MeshObject>> selected,
+        Action<MeshObject> select,
+        Action<string> log)
+    {
+        _scene = scene;
+        _active = active;
+        _selected = selected;
+        _select = select;
+        _log = log;
+    }
+
+    public void log(object message) => _log($"[{PluginName}] {message}");
+
+    public string scene_name => _scene().Name;
+
+    public List<PluginObject> objects() =>
+        _scene().Objects.Select(o => new PluginObject(o)).ToList();
+
+    public PluginObject? active_object() =>
+        _active() is { } obj ? new PluginObject(obj) : null;
+
+    public List<PluginObject> selected_objects() =>
+        _selected().Select(o => new PluginObject(o)).ToList();
+
+    public void select(PluginObject obj) => _select(obj.Inner);
+
+    /// <summary>kind: cube/plane/sphere/cylinder/cone/torus/capsule/pyramid</summary>
+    public PluginObject create_primitive(string kind, string? name = null)
+    {
+        var scene = _scene();
+        var baseName = name ?? kind;
+        var obj = kind.ToLowerInvariant() switch
+        {
+            "cube" => Primitives.Cube(scene.UniqueName(baseName)),
+            "plane" => Primitives.Plane(scene.UniqueName(baseName)),
+            "sphere" => Primitives.Sphere(scene.UniqueName(baseName)),
+            "cylinder" => Primitives.Cylinder(scene.UniqueName(baseName)),
+            "cone" => Primitives.Cone(scene.UniqueName(baseName)),
+            "torus" => Primitives.Torus(scene.UniqueName(baseName)),
+            "capsule" => Primitives.Capsule(scene.UniqueName(baseName)),
+            "pyramid" => Primitives.Pyramid(scene.UniqueName(baseName)),
+            _ => throw new ArgumentException(
+                $"不明なプリミティブです: {kind}"),
+        };
+        scene.Objects.Add(obj);
+        _select(obj);
+        return new PluginObject(obj);
+    }
+
+    /// <summary>
+    /// Creates a mesh from Python sequences:
+    /// vertices=[(x,y,z),...], faces=[(0,1,2,3),...], uvs=[(u,v),...]
+    /// Coordinates are Unity axes (Y-up, left-handed, meters); face
+    /// winding should make cross(v1-v0, v2-v0) point outward.
+    /// </summary>
+    public PluginObject add_mesh(string name, object vertices, object faces,
+        object? uvs = null)
+    {
+        var scene = _scene();
+        var obj = new MeshObject
+        {
+            Name = scene.UniqueName(name),
+            Vertices = ToVector3List(vertices),
+            Faces = ToFaceList(faces),
+            Uvs = uvs == null ? new List<Vector2>() : ToVector2List(uvs),
+        };
+        scene.Objects.Add(obj);
+        _select(obj);
+        return new PluginObject(obj);
+    }
+
+    public void delete(PluginObject obj) => _scene().Objects.Remove(obj.Inner);
+
+    /// <summary>Adds a command to the プラグイン menu. func(api) is called.</summary>
+    public void register_operator(string label, object function) =>
+        Host?.AddOperator(label, PluginName, function);
+
+    internal static List<Vector3> ToVector3List(object value)
+    {
+        var result = new List<Vector3>();
+        foreach (var item in (IEnumerable)value)
+        {
+            var numbers = Numbers(item);
+            result.Add(new Vector3(
+                numbers.ElementAtOrDefault(0),
+                numbers.ElementAtOrDefault(1),
+                numbers.ElementAtOrDefault(2)));
+        }
+        return result;
+    }
+
+    internal static List<Vector2> ToVector2List(object value)
+    {
+        var result = new List<Vector2>();
+        foreach (var item in (IEnumerable)value)
+        {
+            var numbers = Numbers(item);
+            result.Add(new Vector2(
+                numbers.ElementAtOrDefault(0),
+                numbers.ElementAtOrDefault(1)));
+        }
+        return result;
+    }
+
+    internal static List<int[]> ToFaceList(object value)
+    {
+        var result = new List<int[]>();
+        foreach (var item in (IEnumerable)value)
+            result.Add(Numbers(item).Select(n => (int)n).ToArray());
+        return result;
+    }
+
+    internal static List<float> Numbers(object item)
+    {
+        var result = new List<float>();
+        foreach (var number in (IEnumerable)item)
+            result.Add(Convert.ToSingle(number));
+        return result;
+    }
+}
+
+/// <summary>A scene object as seen from Python.</summary>
+public sealed class PluginObject
+{
+    internal MeshObject Inner { get; }
+
+    internal PluginObject(MeshObject inner) => Inner = inner;
+
+    public string name
+    {
+        get => Inner.Name;
+        set => Inner.Name = value;
+    }
+
+    // Vector properties accept any Python sequence (tuple/list) and
+    // return float arrays, which Python can index and unpack.
+    public object position
+    {
+        get => new[] { Inner.Position.X, Inner.Position.Y, Inner.Position.Z };
+        set => Inner.Position = ToVector3(value);
+    }
+
+    /// <summary>Unity Euler angles in degrees.</summary>
+    public object rotation
+    {
+        get => new[]
+        {
+            Inner.RotationDegrees.X, Inner.RotationDegrees.Y,
+            Inner.RotationDegrees.Z,
+        };
+        set => Inner.RotationDegrees = ToVector3(value);
+    }
+
+    public object scale
+    {
+        get => new[] { Inner.Scale.X, Inner.Scale.Y, Inner.Scale.Z };
+        set => Inner.Scale = ToVector3(value);
+    }
+
+    private static Vector3 ToVector3(object value)
+    {
+        var numbers = PluginApi.Numbers(value);
+        return new Vector3(
+            numbers.ElementAtOrDefault(0),
+            numbers.ElementAtOrDefault(1),
+            numbers.ElementAtOrDefault(2));
+    }
+
+    public bool visible
+    {
+        get => Inner.Visible;
+        set => Inner.Visible = value;
+    }
+
+    public bool smooth_shading
+    {
+        get => Inner.SmoothShading;
+        set => Inner.SmoothShading = value;
+    }
+
+    /// <summary>Material color as (r, g, b), each 0..1.</summary>
+    public object color
+    {
+        get => new[] { Inner.Material.R, Inner.Material.G, Inner.Material.B };
+        set
+        {
+            var numbers = PluginApi.Numbers(value);
+            Inner.Material.R = numbers.ElementAtOrDefault(0);
+            Inner.Material.G = numbers.ElementAtOrDefault(1);
+            Inner.Material.B = numbers.ElementAtOrDefault(2);
+        }
+    }
+
+    public object vertices
+    {
+        get => Inner.Vertices
+            .Select(v => new[] { v.X, v.Y, v.Z }).ToList();
+        set => Inner.Vertices = PluginApi.ToVector3List(value);
+    }
+
+    public object faces
+    {
+        get => Inner.Faces.Select(f => (int[])f.Clone()).ToList();
+        set => Inner.Faces = PluginApi.ToFaceList(value);
+    }
+
+    public int triangle_count => Inner.TriangleCount;
+    public int modifier_count => Inner.Modifiers.Count;
+
+    /// <summary>Adds a mirror modifier. axis: "X" / "Y" / "Z".</summary>
+    public void add_mirror(string axis = "X")
+    {
+        var parsed = Enum.TryParse<Axis>(axis, ignoreCase: true, out var value)
+            ? value : Axis.X;
+        Inner.Modifiers.Add(new MirrorModifier { MirrorAxis = parsed });
+    }
+
+    public override string ToString() => $"<PluginObject {Inner.Name}>";
+}
