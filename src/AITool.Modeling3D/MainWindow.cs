@@ -82,6 +82,8 @@ public sealed partial class MainWindow : Window
     private ListView _outliner = null!;
     private TextBlock _statusText = null!;
     private TextBlock _statsText = null!;
+    private TextBlock _polygonCountText = null!;
+    private TextBlock _materialNameText = null!;
     private TextBox _nameBox = null!;
     private readonly NumberBox[] _positionBoxes = new NumberBox[3];
     private readonly NumberBox[] _rotationBoxes = new NumberBox[3];
@@ -170,6 +172,24 @@ public sealed partial class MainWindow : Window
         viewportHost.Children.Add(_viewportGrid);
         // Tools float over the left side of the viewport (Blender T-panel style).
         viewportHost.Children.Add(BuildToolbar());
+        _polygonCountText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Colors.White),
+            IsHitTestVisible = false,
+        };
+        viewportHost.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(140, 30, 30, 30)),
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(8),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Child = _polygonCountText,
+        });
         Grid.SetRow(viewportHost, 2);
         Grid.SetColumn(viewportHost, 1);
         _root.Children.Add(viewportHost);
@@ -355,7 +375,7 @@ public sealed partial class MainWindow : Window
             Background = new SolidColorBrush(
                 Windows.UI.Color.FromArgb(215, 45, 45, 48)),
             CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(8),
+            Margin = new Thickness(8, 42, 8, 8),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Stretch,
             Child = new ScrollViewer
@@ -406,65 +426,37 @@ public sealed partial class MainWindow : Window
             ("ピラミッド", "Pyramid", name => Primitives.Pyramid(name)),
         };
 
-    private ScrollViewer BuildSidePanel()
+    private Grid BuildSidePanel()
     {
-        var panel = new StackPanel
+        // Page 1: properties + mesh editing. Page 2: material.
+        var page1 = new StackPanel
+        {
+            Spacing = 6,
+            Padding = new Thickness(10),
+            Background = Brush(51, 51, 51),
+        };
+        var page2 = new StackPanel
         {
             Spacing = 6,
             Padding = new Thickness(10),
             Background = Brush(51, 51, 51),
         };
 
-        panel.Children.Add(new TextBlock { Text = "プロパティ", FontSize = 13 });
+        page1.Children.Add(new TextBlock { Text = "プロパティ", FontSize = 13 });
         _nameBox = new TextBox { Header = "名前", FontSize = 12 };
         _nameBox.LostFocus += (_, _) => RenameActiveObject();
         _nameBox.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter) RenameActiveObject();
         };
-        panel.Children.Add(_nameBox);
+        page1.Children.Add(_nameBox);
 
-        panel.Children.Add(TransformRow("位置 (m)", _positionBoxes,
+        page1.Children.Add(TransformRow("位置 (m)", _positionBoxes,
             () => ApplyTransformFromPanel()));
-        panel.Children.Add(TransformRow("回転 (°)", _rotationBoxes,
+        page1.Children.Add(TransformRow("回転 (°)", _rotationBoxes,
             () => ApplyTransformFromPanel()));
-        panel.Children.Add(TransformRow("スケール", _scaleBoxes,
+        page1.Children.Add(TransformRow("スケール", _scaleBoxes,
             () => ApplyTransformFromPanel()));
-
-        var materialRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(0, 6, 0, 0),
-        };
-        materialRow.Children.Add(new TextBlock
-        {
-            Text = "マテリアル色:",
-            VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 12,
-        });
-        _materialSwatch = new Border
-        {
-            Width = 44,
-            Height = 24,
-            BorderBrush = Brush(120, 120, 120),
-            BorderThickness = new Thickness(1),
-        };
-        _materialSwatch.PointerPressed += (_, _) => ShowMaterialColorPicker();
-        materialRow.Children.Add(_materialSwatch);
-        panel.Children.Add(materialRow);
-
-        _smoothToggle = new ToggleSwitch
-        {
-            Header = "スムーズシェーディング",
-            FontSize = 12,
-        };
-        _smoothToggle.Toggled += (_, _) =>
-        {
-            if (_refreshingPanel || ActiveObject is not { } obj) return;
-            Execute(() => obj.SmoothShading = _smoothToggle.IsOn);
-        };
-        panel.Children.Add(_smoothToggle);
 
         _visibleToggle = new ToggleSwitch { Header = "表示", FontSize = 12 };
         _visibleToggle.Toggled += (_, _) =>
@@ -472,12 +464,12 @@ public sealed partial class MainWindow : Window
             if (_refreshingPanel || ActiveObject is not { } obj) return;
             Execute(() => obj.Visible = _visibleToggle.IsOn);
         };
-        panel.Children.Add(_visibleToggle);
+        page1.Children.Add(_visibleToggle);
 
         _statsText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
-        panel.Children.Add(_statsText);
+        page1.Children.Add(_statsText);
 
-        panel.Children.Add(new TextBlock
+        page1.Children.Add(new TextBlock
         {
             Text = "メッシュ編集",
             FontSize = 13,
@@ -519,13 +511,110 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(button, i % 2);
             ops.Children.Add(button);
         }
-        panel.Children.Add(ops);
+        page1.Children.Add(ops);
 
-        return new ScrollViewer
+        // Page 2: material-related controls.
+        page2.Children.Add(new TextBlock { Text = "マテリアル", FontSize = 13 });
+        _materialNameText = new TextBlock { FontSize = 12 };
+        page2.Children.Add(_materialNameText);
+        var materialRow = new StackPanel
         {
-            Content = panel,
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        materialRow.Children.Add(new TextBlock
+        {
+            Text = "マテリアル色:",
+            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 12,
+        });
+        _materialSwatch = new Border
+        {
+            Width = 44,
+            Height = 24,
+            BorderBrush = Brush(120, 120, 120),
+            BorderThickness = new Thickness(1),
+        };
+        _materialSwatch.PointerPressed += (_, _) => ShowMaterialColorPicker();
+        materialRow.Children.Add(_materialSwatch);
+        page2.Children.Add(materialRow);
+
+        _smoothToggle = new ToggleSwitch
+        {
+            Header = "スムーズシェーディング",
+            FontSize = 12,
+        };
+        _smoothToggle.Toggled += (_, _) =>
+        {
+            if (_refreshingPanel || ActiveObject is not { } obj) return;
+            Execute(() => obj.SmoothShading = _smoothToggle.IsOn);
+        };
+        page2.Children.Add(_smoothToggle);
+
+        var page1Scroll = new ScrollViewer
+        {
+            Content = page1,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
+        var page2Scroll = new ScrollViewer
+        {
+            Content = page2,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Visibility = Visibility.Collapsed,
+        };
+
+        var page1Button = new ToggleButton
+        {
+            Content = "プロパティ",
+            FontSize = 12,
+            IsChecked = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var page2Button = new ToggleButton
+        {
+            Content = "マテリアル",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        void ShowPage(bool first)
+        {
+            page1Scroll.Visibility = first
+                ? Visibility.Visible : Visibility.Collapsed;
+            page2Scroll.Visibility = first
+                ? Visibility.Collapsed : Visibility.Visible;
+            page1Button.IsChecked = first;
+            page2Button.IsChecked = !first;
+        }
+        page1Button.Click += (_, _) => ShowPage(true);
+        page2Button.Click += (_, _) => ShowPage(false);
+
+        var tabBar = new Grid
+        {
+            ColumnSpacing = 4,
+            Padding = new Thickness(8, 8, 8, 0),
+            Background = Brush(51, 51, 51),
+        };
+        tabBar.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        tabBar.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(page1Button, 0);
+        Grid.SetColumn(page2Button, 1);
+        tabBar.Children.Add(page1Button);
+        tabBar.Children.Add(page2Button);
+
+        var root = new Grid { Background = Brush(51, 51, 51) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition
+            { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(tabBar, 0);
+        Grid.SetRow(page1Scroll, 1);
+        Grid.SetRow(page2Scroll, 1);
+        root.Children.Add(tabBar);
+        root.Children.Add(page1Scroll);
+        root.Children.Add(page2Scroll);
+        return root;
     }
 
     private Grid TransformRow(string header, NumberBox[] boxes, Action onChanged)
@@ -700,6 +789,12 @@ public sealed partial class MainWindow : Window
             _statsText.Text =
                 $"オブジェクト: {_scene.Objects.Count} / 頂点: {totalVertices} / " +
                 $"三角形: {totalTriangles}\n座標系: Unity (Y-up 左手系, m)";
+            if (_polygonCountText != null)
+                _polygonCountText.Text = $"総ポリゴン数: {totalTriangles:N0} 三角";
+            if (_materialNameText != null)
+                _materialNameText.Text = obj == null
+                    ? "マテリアル: (未選択)"
+                    : $"マテリアル: {obj.Material.Name}";
         }
         finally
         {
