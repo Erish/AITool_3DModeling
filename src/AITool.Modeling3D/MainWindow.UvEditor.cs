@@ -31,7 +31,9 @@ public sealed partial class MainWindow
     private Window? _uvWindow;
     private Canvas? _uvCanvas;       // screen space, receives pointer input
     private Canvas? _uvWorld;        // UV space, transformed to screen
-    private Canvas? _uvMeshLayer;    // face fills + edges (cached)
+    private Canvas? _uvMeshLayer;    // face fills (cached, UV space)
+    private Canvas? _uvScreenLayer;  // edges + dots (screen space)
+    private Canvas? _uvEdgesLayer;   // UV edges, constant line width
     private Canvas? _uvDotsLayer;    // UV points (cached, batched)
     private Microsoft.UI.Xaml.Shapes.Path? _uvCheckerPath;
     private Microsoft.UI.Xaml.Shapes.Path? _uvAreaFill;
@@ -49,11 +51,11 @@ public sealed partial class MainWindow
     // Cached-geometry invalidation keys (0 = nothing built).
     private int _uvMeshKey;
     private int _uvDotsKey;
-    private Point _uvDotsOffset; // pan translation applied to dots layer
+    private Point _uvScreenOffset; // pan translation of the screen layer
 
     // Path segment endpoints per vertex, for drag-time point updates.
     private readonly Dictionary<int, List<(PathFigure? Figure,
-        LineSegment? Segment)>> _uvCornerRefs = new();
+        LineSegment? Segment, bool Screen)>> _uvCornerRefs = new();
     private readonly Dictionary<int, List<(PathFigure? Figure,
         LineSegment? Segment, int Corner)>> _uvDotRefs = new();
 
@@ -137,9 +139,14 @@ public sealed partial class MainWindow
         BuildUvStaticLayer();
         _uvMeshLayer = new Canvas();
         _uvWorld.Children.Add(_uvMeshLayer);
-        // Dots live in screen space so their size never changes with zoom.
+        // Edges and dots live in screen space so line width and point
+        // size never change with zoom.
+        _uvScreenLayer = new Canvas { IsHitTestVisible = false };
+        _uvEdgesLayer = new Canvas { IsHitTestVisible = false };
         _uvDotsLayer = new Canvas { IsHitTestVisible = false };
-        _uvCanvas.Children.Add(_uvDotsLayer);
+        _uvScreenLayer.Children.Add(_uvEdgesLayer);
+        _uvScreenLayer.Children.Add(_uvDotsLayer);
+        _uvCanvas.Children.Add(_uvScreenLayer);
         _uvBoxRect = new Rectangle
         {
             Stroke = Brush(255, 160, 40),
@@ -190,6 +197,8 @@ public sealed partial class MainWindow
             _uvCanvas = null;
             _uvWorld = null;
             _uvMeshLayer = null;
+            _uvScreenLayer = null;
+            _uvEdgesLayer = null;
             _uvDotsLayer = null;
             _uvCheckerPath = null;
             _uvAreaFill = null;
@@ -279,8 +288,6 @@ public sealed partial class MainWindow
                 _uvScale, 0, 0, -_uvScale,
                 _uvOffset.X, _uvOffset.Y + _uvScale),
         };
-        if (_uvEdgesPath != null)
-            _uvEdgesPath.StrokeThickness = 1.0 / _uvScale;
         if (_uvGridPath != null)
             _uvGridPath.StrokeThickness = 0.5 / _uvScale;
         if (_uvAreaStroke != null)
@@ -385,6 +392,7 @@ public sealed partial class MainWindow
         if (ActiveObject is not { } obj)
         {
             _uvMeshLayer?.Children.Clear();
+            _uvEdgesLayer?.Children.Clear();
             _uvDotsLayer?.Children.Clear();
             _uvMeshKey = 0;
             _uvDotsKey = 0;
@@ -479,8 +487,8 @@ public sealed partial class MainWindow
                     fills[slot] = geometry = new PathGeometry();
                 fillGeometry = geometry;
             }
-            fillGeometry.Figures.Add(UvFaceFigure(obj, face));
-            edges.Figures.Add(UvFaceFigure(obj, face));
+            fillGeometry.Figures.Add(UvFaceFigure(obj, face, screen: false));
+            edges.Figures.Add(UvFaceFigure(obj, face, screen: true));
         }
         foreach (var (slot, geometry) in fills)
         {
@@ -508,41 +516,53 @@ public sealed partial class MainWindow
         {
             Data = edges,
             Stroke = Brush(170, 220, 255),
-            StrokeThickness = 1.0 / _uvScale,
+            StrokeThickness = 1,
             IsHitTestVisible = false,
         };
-        _uvMeshLayer.Children.Add(_uvEdgesPath);
+        _uvEdgesLayer?.Children.Clear();
+        _uvEdgesLayer?.Children.Add(_uvEdgesPath);
     }
 
-    /// <summary>Face polygon in UV space; registers segment refs for drags.</summary>
-    private PathFigure UvFaceFigure(MeshObject obj, int[] face)
+    /// <summary>
+    /// Face polygon; fills in UV space, edges in screen space.
+    /// Registers segment refs for drag/zoom point updates.
+    /// </summary>
+    private PathFigure UvFaceFigure(MeshObject obj, int[] face, bool screen)
     {
         var figure = new PathFigure { IsClosed = true };
         for (var i = 0; i < face.Length; i++)
         {
             var vertex = face[i];
-            var uv = obj.Uvs[vertex];
+            var point = UvCornerPoint(obj.Uvs[vertex], screen);
             if (i == 0)
             {
-                figure.StartPoint = new Point(uv.X, uv.Y);
-                AddUvCornerRef(vertex, figure, null);
+                figure.StartPoint = point;
+                AddUvCornerRef(vertex, figure, null, screen);
             }
             else
             {
-                var segment = new LineSegment { Point = new Point(uv.X, uv.Y) };
+                var segment = new LineSegment { Point = point };
                 figure.Segments.Add(segment);
-                AddUvCornerRef(vertex, null, segment);
+                AddUvCornerRef(vertex, null, segment, screen);
             }
         }
         return figure;
     }
 
+    private Point UvCornerPoint(Vector2 uv, bool screen)
+    {
+        if (!screen) return new Point(uv.X, uv.Y);
+        var point = UvToScreen(uv);
+        return new Point(point.X - _uvScreenOffset.X,
+            point.Y - _uvScreenOffset.Y);
+    }
+
     private void AddUvCornerRef(int vertex, PathFigure? figure,
-        LineSegment? segment)
+        LineSegment? segment, bool screen)
     {
         if (!_uvCornerRefs.TryGetValue(vertex, out var list))
             _uvCornerRefs[vertex] = list = new();
-        list.Add((figure, segment));
+        list.Add((figure, segment, screen));
     }
 
     private void RebuildUvDots(MeshObject obj)
@@ -550,8 +570,6 @@ public sealed partial class MainWindow
         if (_uvDotsLayer == null) return;
         _uvDotsLayer.Children.Clear();
         _uvDotRefs.Clear();
-        _uvDotsOffset = new Point(0, 0);
-        _uvDotsLayer.RenderTransform = null;
 
         var normal = new PathGeometry();
         var selected = new PathGeometry();
@@ -588,6 +606,8 @@ public sealed partial class MainWindow
     {
         var uv = obj.Uvs[vertex];
         var center = UvToScreen(uv);
+        center = new Point(center.X - _uvScreenOffset.X,
+            center.Y - _uvScreenOffset.Y);
         var figure = new PathFigure { IsClosed = true };
         // Square dot: corners (-r,-r), (r,-r), (r,r), (-r,r).
         for (var corner = 0; corner < 4; corner++)
@@ -630,11 +650,11 @@ public sealed partial class MainWindow
         foreach (var vertex in vertices)
         {
             var uv = obj.Uvs[vertex];
-            var point = new Point(uv.X, uv.Y);
             if (!dotsOnly && _uvCornerRefs.TryGetValue(vertex, out var corners))
             {
-                foreach (var (figure, segment) in corners)
+                foreach (var (figure, segment, screen) in corners)
                 {
+                    var point = UvCornerPoint(uv, screen);
                     if (figure != null) figure.StartPoint = point;
                     if (segment != null) segment.Point = point;
                 }
@@ -643,8 +663,8 @@ public sealed partial class MainWindow
             {
                 var radius = _uvSelection.Contains(vertex) ? 4.5 : 3.0;
                 var center = UvToScreen(uv);
-                center = new Point(center.X - _uvDotsOffset.X,
-                    center.Y - _uvDotsOffset.Y);
+                center = new Point(center.X - _uvScreenOffset.X,
+                    center.Y - _uvScreenOffset.Y);
                 foreach (var (figure, segment, corner) in dots)
                 {
                     var dotPoint = DotCornerPoint(center, radius, corner);
@@ -656,17 +676,17 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Dots are drawn in screen space at a constant pixel size; zooming
-    /// only repositions them, never resizes them.
+    /// Edges and dots are drawn in screen space at constant line width /
+    /// point size; zooming only repositions them.
     /// </summary>
     private void ScheduleUvDotsResize()
     {
         if (ActiveObject is not { } obj || _uvWindow == null ||
-            _uvDotsLayer == null)
+            _uvScreenLayer == null)
             return;
-        _uvDotsOffset = new Point(0, 0);
-        _uvDotsLayer.RenderTransform = null;
-        UpdateUvPoints(obj, _uvDotRefs.Keys, dotsOnly: true);
+        _uvScreenOffset = new Point(0, 0);
+        _uvScreenLayer.RenderTransform = null;
+        UpdateUvPoints(obj, _uvCornerRefs.Keys);
     }
 
     private void UpdateUvStatus(MeshObject obj)
@@ -757,15 +777,15 @@ public sealed partial class MainWindow
                     _uvOffset.X + panDelta.X, _uvOffset.Y + panDelta.Y);
                 _uvDragStart = point;
                 ApplyUvTransform();
-                if (_uvDotsLayer != null)
+                if (_uvScreenLayer != null)
                 {
-                    _uvDotsOffset = new Point(
-                        _uvDotsOffset.X + panDelta.X,
-                        _uvDotsOffset.Y + panDelta.Y);
-                    _uvDotsLayer.RenderTransform = new TranslateTransform
+                    _uvScreenOffset = new Point(
+                        _uvScreenOffset.X + panDelta.X,
+                        _uvScreenOffset.Y + panDelta.Y);
+                    _uvScreenLayer.RenderTransform = new TranslateTransform
                     {
-                        X = _uvDotsOffset.X,
-                        Y = _uvDotsOffset.Y,
+                        X = _uvScreenOffset.X,
+                        Y = _uvScreenOffset.Y,
                     };
                 }
                 break;
