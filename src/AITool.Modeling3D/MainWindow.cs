@@ -527,10 +527,11 @@ public sealed partial class MainWindow : Window
     private bool _toolSettingsCollapsed;
 
     private static void MakeCollapsible(StackPanel panel, string title,
-        bool leftSide, Action<bool>? onToggle = null)
+        bool leftSide, Action<bool>? onToggle = null,
+        FrameworkElement? headerContent = null)
     {
         var expandedWidth = panel.Width;
-        var titleText = new TextBlock
+        FrameworkElement titleText = headerContent ?? new TextBlock
         {
             Text = title,
             FontSize = 12,
@@ -583,7 +584,7 @@ public sealed partial class MainWindow : Window
     // viewport menus: 作成 (primitives) / メッシュ編集 (operations).
     private StackPanel? _leftCreatePage;
     private StackPanel? _leftMeshPage;
-    private readonly Dictionary<bool, ToggleButton> _leftTabButtons = new();
+    private DropDownButton? _leftPageButton;
     private bool _leftPanelCreatePage;
     private bool _leftPanelCollapsed;
 
@@ -597,8 +598,9 @@ public sealed partial class MainWindow : Window
             _leftMeshPage.Visibility =
                 !_leftPanelCollapsed && !_leftPanelCreatePage
                     ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var (create, button) in _leftTabButtons)
-            button.IsChecked = create == _leftPanelCreatePage;
+        if (_leftPageButton != null)
+            _leftPageButton.Content =
+                _leftPanelCreatePage ? "作成" : "メッシュ編集";
     }
 
     private Border BuildToolbar()
@@ -609,32 +611,6 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(6),
             Width = 140,
         };
-
-        var tabRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-        };
-        foreach (var (create, label) in new[]
-                 { (true, "作成"), (false, "メッシュ編集") })
-        {
-            var tab = new ToggleButton
-            {
-                Content = label,
-                FontSize = 12,
-                MinWidth = 0,
-                Padding = new Thickness(7, 3, 7, 3),
-            };
-            var captured = create;
-            tab.Click += (_, _) =>
-            {
-                _leftPanelCreatePage = captured;
-                SyncLeftPanel();
-            };
-            _leftTabButtons[create] = tab;
-            tabRow.Children.Add(tab);
-        }
-        bar.Children.Add(tabRow);
 
         // 作成 page: same primitives as the top viewport create menu.
         _leftCreatePage = new StackPanel { Spacing = 4 };
@@ -684,11 +660,38 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(0, 12, 0, 0),
             TextWrapping = TextWrapping.Wrap,
         });
+        // Header shows the current page name like the old title,
+        // as a pull-down to switch pages.
+        _leftPageButton = new DropDownButton
+        {
+            Content = "メッシュ編集",
+            FontSize = 12,
+            MinWidth = 0,
+            Padding = new Thickness(4, 2, 4, 2),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var pageFlyout = new MenuFlyout();
+        foreach (var (create, label) in new[]
+                 { (true, "作成"), (false, "メッシュ編集") })
+        {
+            var item = new MenuFlyoutItem { Text = label, FontSize = 12 };
+            var captured = create;
+            item.Click += (_, _) =>
+            {
+                _leftPanelCreatePage = captured;
+                SyncLeftPanel();
+            };
+            pageFlyout.Items.Add(item);
+        }
+        _leftPageButton.Flyout = pageFlyout;
         MakeCollapsible(bar, "", leftSide: true, collapsed =>
         {
             _leftPanelCollapsed = collapsed;
             SyncLeftPanel();
-        });
+        }, _leftPageButton);
         SyncLeftPanel();
         return new Border
         {
