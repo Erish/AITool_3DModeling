@@ -262,19 +262,20 @@ public sealed partial class MainWindow : Window
             Text = "モード:",
             VerticalAlignment = VerticalAlignment.Center,
         });
-        foreach (var (mode, label, icon) in new[]
+        foreach (var (mode, label, shortcut, icon) in new[]
                  {
-                     (ComponentMode.Object, "オブジェクト F8", Icons.ModeObject),
-                     (ComponentMode.Vertex, "頂点 F9", Icons.ModeVertex),
-                     (ComponentMode.Edge, "エッジ F10", Icons.ModeEdge),
-                     (ComponentMode.Face, "フェース F11", Icons.ModeFace),
+                     (ComponentMode.Object, "オブジェクト", "F8", Icons.ModeObject),
+                     (ComponentMode.Vertex, "頂点", "F9", Icons.ModeVertex),
+                     (ComponentMode.Edge, "エッジ", "F10", Icons.ModeEdge),
+                     (ComponentMode.Face, "フェース", "F11", Icons.ModeFace),
                  })
         {
             var button = new ToggleButton
             {
-                Content = IconLabel(icon, label),
-                FontSize = 12,
+                Content = MenuIcon(icon),
+                Padding = new Thickness(7, 5, 7, 5),
             };
+            ToolTipService.SetToolTip(button, $"{label} ({shortcut})");
             var captured = mode;
             button.Click += (_, _) => SetComponentMode(captured);
             _modeButtons[mode] = button;
@@ -486,19 +487,20 @@ public sealed partial class MainWindow : Window
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        foreach (var (tool, label, icon) in new[]
+        foreach (var (tool, label, shortcut, icon) in new[]
                  {
-                     (Tool.Select, "選択 Q", Icons.Select),
-                     (Tool.Move, "移動 W", Icons.Move),
-                     (Tool.Rotate, "回転 E", Icons.Rotate),
-                     (Tool.Scale, "スケール R", Icons.Scale),
+                     (Tool.Select, "選択", "Q", Icons.Select),
+                     (Tool.Move, "移動", "W", Icons.Move),
+                     (Tool.Rotate, "回転", "E", Icons.Rotate),
+                     (Tool.Scale, "スケール", "R", Icons.Scale),
                  })
         {
             var button = new ToggleButton
             {
-                Content = IconLabel(icon, label),
-                FontSize = 12,
+                Content = MenuIcon(icon),
+                Padding = new Thickness(7, 5, 7, 5),
             };
+            ToolTipService.SetToolTip(button, $"{label} ({shortcut})");
             var captured = tool;
             button.Click += (_, _) => SelectTool(captured);
             _toolButtons[tool] = button;
