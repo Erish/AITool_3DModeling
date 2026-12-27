@@ -108,8 +108,7 @@ public sealed partial class MainWindow
         bar.Items.Add(BuildPluginMenu());
 
         var settings = new MenuBarItem { Title = "設定" };
-        settings.Items.Add(MenuItem("設定を開く...",
-            () => _ = ShowSettingsAsync()));
+        settings.Items.Add(MenuItem("設定を開く...", OpenSettings));
         bar.Items.Add(settings);
 
         var help = new MenuBarItem { Title = "ヘルプ" };
