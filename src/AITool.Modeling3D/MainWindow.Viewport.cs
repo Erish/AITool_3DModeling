@@ -722,6 +722,26 @@ public sealed partial class MainWindow
                     bevelObject.TransformPoint(b), previewColor);
             }
         }
+        if (_knifeMode && ActiveObject is { } knifeObject)
+        {
+            var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
+            var chain = _knifePoints.ToList();
+            if (_knifeHover is { } hover) chain.Add(hover);
+            for (var i = 0; i + 1 < chain.Count; i++)
+            {
+                AddOverlayLine(overlayLines, cam,
+                    knifeObject.TransformPoint(chain[i]),
+                    knifeObject.TransformPoint(chain[i + 1]),
+                    previewColor);
+            }
+            foreach (var point in chain)
+            {
+                if (Project(cam, knifeObject.TransformPoint(point))
+                        is { } screen)
+                    AddOverlaySquare(overlayTriangles, cam, screen.X,
+                        screen.Y, 3.5, previewColor);
+            }
+        }
         if (_boxSelecting && view == _dragView)
         {
             var white = new Vector4(1, 1, 1, 1);
@@ -1041,6 +1061,59 @@ public sealed partial class MainWindow
         return t > 1e-6f;
     }
 
+    /// <summary>
+    /// Surface point on the active object for the knife tool, in
+    /// local coordinates. Snaps to a nearby vertex, then edge.
+    /// </summary>
+    private Vector3? KnifePointAt(ViewKind view, Point point)
+    {
+        if (ActiveObject is not { } obj) return null;
+        if (PickVertex(view, point) is { } vertex)
+            return obj.Vertices[vertex];
+        if (PickEdge(view, point) is { } edge)
+        {
+            var cam2 = PaneCamera(view);
+            if (Project(cam2, obj.TransformPoint(obj.Vertices[edge.A]))
+                    is { } pa &&
+                Project(cam2, obj.TransformPoint(obj.Vertices[edge.B]))
+                    is { } pb)
+            {
+                var abx = pb.X - pa.X;
+                var aby = pb.Y - pa.Y;
+                var lengthSq = abx * abx + aby * aby;
+                var t = lengthSq < 1e-9 ? 0
+                    : Math.Clamp(((point.X - pa.X) * abx +
+                                  (point.Y - pa.Y) * aby) / lengthSq,
+                        0, 1);
+                return obj.Vertices[edge.A] +
+                    (obj.Vertices[edge.B] - obj.Vertices[edge.A]) *
+                    (float)t;
+            }
+        }
+        var cam = PaneCamera(view);
+        var (origin, direction) = ScreenRay(cam, point);
+        var matrix = obj.WorldMatrix();
+        if (!Matrix4x4.Invert(matrix, out var inverse)) return null;
+        var localOrigin = Vector3.Transform(origin, inverse);
+        var localDirection = Vector3.TransformNormal(direction, inverse);
+        float? best = null;
+        for (var faceIndex = 0; faceIndex < obj.Faces.Count; faceIndex++)
+        {
+            var face = obj.Faces[faceIndex];
+            for (var i = 1; i + 1 < face.Length; i++)
+            {
+                if (!RayTriangle(localOrigin, localDirection,
+                        obj.Vertices[face[0]], obj.Vertices[face[i]],
+                        obj.Vertices[face[i + 1]], out var t))
+                    continue;
+                if (best == null || t < best.Value) best = t;
+            }
+        }
+        return best is { } hit
+            ? localOrigin + localDirection * hit
+            : null;
+    }
+
     private int? PickVertex(ViewKind view, Point point)
     {
         if (ActiveObject is not { } obj) return null;
@@ -1295,6 +1368,25 @@ public sealed partial class MainWindow
             e.Handled = true;
             return;
         }
+        if (_knifeMode && !alt && properties.IsRightButtonPressed)
+        {
+            ConfirmKnife();
+            _dragKind = DragKind.None;
+            e.Handled = true;
+            return;
+        }
+        if (_knifeMode && !alt && properties.IsLeftButtonPressed)
+        {
+            if (KnifePointAt(view, point) is { } knifePoint)
+            {
+                _knifePoints.Add(knifePoint);
+                UpdateStatus($"ナイフ: {_knifePoints.Count}点。" +
+                    "Enter/右クリックで確定、Escでキャンセル。");
+            }
+            RenderViewport();
+            e.Handled = true;
+            return;
+        }
         if (_bevelMode && !alt && properties.IsRightButtonPressed)
         {
             CancelBevel();
@@ -1430,6 +1522,13 @@ public sealed partial class MainWindow
         if (_dragKind == DragKind.None)
         {
             UpdatePaneBorders();
+            if (_knifeMode)
+            {
+                var pane2 = _panes[view];
+                _knifeHover = KnifePointAt(view,
+                    e.GetCurrentPoint(pane2.Overlay).Position);
+                RenderViewport();
+            }
             return;
         }
         var pane = _panes[_dragView];
@@ -2280,6 +2379,12 @@ public sealed partial class MainWindow
             case VirtualKey.J:
                 ConnectVerticesActive();
                 break;
+            case VirtualKey.K:
+                KnifeActive();
+                break;
+            case VirtualKey.Enter:
+                if (_knifeMode) ConfirmKnife();
+                break;
             case VirtualKey.W:
                 SelectTool(Tool.Move);
                 break;
@@ -2350,6 +2455,10 @@ public sealed partial class MainWindow
                 else if (_bevelMode)
                 {
                     CancelBevel();
+                }
+                else if (_knifeMode)
+                {
+                    CancelKnife();
                 }
                 else if (_extrudeDragMode && _dragKind != DragKind.Transform)
                 {

@@ -79,6 +79,9 @@ public sealed partial class MainWindow : Window
     private readonly List<(int A, int B)> _edgeOffsetEdges = new();
     private float _edgeOffsetAmount = 0.2f;
     private bool _bevelMode;
+    private bool _knifeMode;
+    private readonly List<Vector3> _knifePoints = new();
+    private Vector3? _knifeHover;
     private readonly List<(int A, int B)> _bevelEdges = new();
     private float _bevelDragWidth = 0.05f;
     private TextBlock? _toolSettingsLabel;
@@ -428,6 +431,9 @@ public sealed partial class MainWindow : Window
         public const string EdgeLoop =
             "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
             "M7,1 L9,1 L9,15 L7,15 Z";
+        public const string Knife =
+            "F0 M3,13 L11,3 L13,3 L13,5 L6,12 L4,14 Z " +
+            "M11,3 L13,5 L12,6 L10,4 Z";
         public const string Bevel =
             "F0 M2,14 L2,6 L6,2 L14,2 L14,14 Z " +
             "M5,14 L5,8 L8,5 L14,5 L14,8 L9.5,8 L8,9.5 L8,14 Z";
@@ -944,6 +950,7 @@ public sealed partial class MainWindow : Window
         ("エッジループ", (Action)EdgeLoopActive, Icons.EdgeLoop),
         ("エッジオフセット", (Action)EdgeOffsetActive, Icons.EdgeOffset),
         ("ベベル", (Action)BevelActive, Icons.Bevel),
+        ("ナイフ K", (Action)KnifeActive, Icons.Knife),
         ("頂点を接続 J", (Action)ConnectVerticesActive, Icons.Connect),
         ("細分化", (Action)SubdivideActive, Icons.Subdivide),
         ("法線反転", (Action)FlipActive, Icons.Flip),

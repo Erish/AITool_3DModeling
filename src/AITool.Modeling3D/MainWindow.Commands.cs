@@ -459,6 +459,65 @@ public sealed partial class MainWindow
             : "ベベルを作成できませんでした。");
     }
 
+    /// <summary>
+    /// Blender-style knife: click points on the active object's
+    /// surface to lay a cut polyline (snapping to vertices/edges),
+    /// Enter or right-click confirms, Esc cancels.
+    /// </summary>
+    private void KnifeActive()
+    {
+        if (ActiveLocked()) return;
+        if (ActiveObject == null)
+        {
+            _ = ShowMessageAsync("オブジェクトが選択されていません。");
+            return;
+        }
+        _knifeMode = true;
+        _knifePoints.Clear();
+        _knifeHover = null;
+        RenderViewport();
+        UpdateStatus("ナイフ: 表面をクリックしてカット点を置き、" +
+            "Enter/右クリックで確定、Escでキャンセル。");
+    }
+
+    private void ConfirmKnife()
+    {
+        _knifeMode = false;
+        _knifeHover = null;
+        if (ActiveObject is not { } obj || _knifePoints.Count < 2)
+        {
+            _knifePoints.Clear();
+            RenderViewport();
+            UpdateStatus("ナイフをキャンセルしました。");
+            return;
+        }
+        var points = _knifePoints.ToList();
+        _knifePoints.Clear();
+        var created = new List<(int A, int B)>();
+        Execute(() =>
+        {
+            created = MeshOps.KnifeCut(obj, points);
+            _selectedVertices.Clear();
+            _selectedFaces.Clear();
+            _selectedEdges.Clear();
+            foreach (var e in created) _selectedEdges.Add(e);
+        });
+        if (_mode != ComponentMode.Edge)
+            SetComponentMode(ComponentMode.Edge);
+        UpdateStatus(created.Count > 0
+            ? $"ナイフでカットしました（新しいエッジ {created.Count}本）。"
+            : "ナイフでカットできませんでした。");
+    }
+
+    private void CancelKnife()
+    {
+        _knifeMode = false;
+        _knifePoints.Clear();
+        _knifeHover = null;
+        RenderViewport();
+        UpdateStatus("ナイフをキャンセルしました。");
+    }
+
     private void CancelBevel()
     {
         _bevelMode = false;
