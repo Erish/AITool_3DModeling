@@ -759,6 +759,150 @@ public static class MeshOps
     }
 
     /// <summary>
+    /// Blender-style face fill (Make Face): creates a face from the
+    /// selected edges when they form a cycle, otherwise from the
+    /// selected vertices ordered around their centroid. Returns
+    /// the new face index, or -1 when no face could be created
+    /// (fewer than three vertices, or the face already exists).
+    /// Winding matches adjacent faces sharing an edge when
+    /// possible, otherwise faces upward.
+    /// </summary>
+    public static int MakeFace(MeshObject mesh,
+        IReadOnlyCollection<int> selectedVertices,
+        IReadOnlyCollection<(int A, int B)> selectedEdges)
+    {
+        List<int>? cycle = null;
+        if (selectedEdges.Count >= 3)
+        {
+            var adjacency = new Dictionary<int, List<int>>();
+            foreach (var (a, b) in selectedEdges)
+            {
+                if (!adjacency.TryGetValue(a, out var listA))
+                    adjacency[a] = listA = new List<int>();
+                if (!adjacency.TryGetValue(b, out var listB))
+                    adjacency[b] = listB = new List<int>();
+                listA.Add(b);
+                listB.Add(a);
+            }
+            if (adjacency.Values.All(list => list.Count == 2))
+            {
+                cycle = new List<int>();
+                var start = adjacency.Keys.First();
+                var previous = -1;
+                var current = start;
+                for (var guard = 0; guard <= adjacency.Count; guard++)
+                {
+                    cycle.Add(current);
+                    var next = adjacency[current]
+                        .FirstOrDefault(v => v != previous, -1);
+                    if (next < 0) break;
+                    previous = current;
+                    current = next;
+                    if (current == start) break;
+                }
+                if (cycle.Count != adjacency.Count) cycle = null;
+            }
+        }
+        if (cycle == null)
+        {
+            var vertices = selectedVertices
+                .Where(v => v >= 0 && v < mesh.Vertices.Count)
+                .Distinct().ToList();
+            if (vertices.Count < 3) return -1;
+            var centroid = Vector3.Zero;
+            foreach (var v in vertices) centroid += mesh.Vertices[v];
+            centroid /= vertices.Count;
+            // Best-fit plane basis from the two most spread axes.
+            var axisU = Vector3.Zero;
+            var bestSpread = -1f;
+            foreach (var v in vertices)
+            {
+                var offset = mesh.Vertices[v] - centroid;
+                if (offset.LengthSquared() > bestSpread)
+                {
+                    bestSpread = offset.LengthSquared();
+                    axisU = offset;
+                }
+            }
+            if (axisU.LengthSquared() < 1e-12f) return -1;
+            axisU = Vector3.Normalize(axisU);
+            var normal = Vector3.Zero;
+            var bestCross = -1f;
+            foreach (var v in vertices)
+            {
+                var cross = Vector3.Cross(axisU,
+                    mesh.Vertices[v] - centroid);
+                if (cross.LengthSquared() > bestCross)
+                {
+                    bestCross = cross.LengthSquared();
+                    normal = cross;
+                }
+            }
+            if (normal.LengthSquared() < 1e-12f) return -1;
+            normal = Vector3.Normalize(normal);
+            var axisV = Vector3.Cross(normal, axisU);
+            cycle = vertices
+                .OrderBy(v =>
+                {
+                    var offset = mesh.Vertices[v] - centroid;
+                    return MathF.Atan2(Vector3.Dot(offset, axisV),
+                        Vector3.Dot(offset, axisU));
+                })
+                .ToList();
+        }
+        if (cycle.Count < 3) return -1;
+        var cycleSet = cycle.ToHashSet();
+        foreach (var face in mesh.Faces)
+        {
+            if (face.Length == cycle.Count &&
+                face.All(cycleSet.Contains))
+                return -1;
+        }
+        // Orient: match an adjacent face sharing an edge (shared
+        // edge must run in opposite directions), else face upward.
+        var flip = false;
+        var oriented = false;
+        for (var i = 0; i < cycle.Count && !oriented; i++)
+        {
+            var a = cycle[i];
+            var b = cycle[(i + 1) % cycle.Count];
+            foreach (var face in mesh.Faces)
+            {
+                for (var j = 0; j < face.Length; j++)
+                {
+                    var fa = face[j];
+                    var fb = face[(j + 1) % face.Length];
+                    if (fa == a && fb == b)
+                    {
+                        flip = true;
+                        oriented = true;
+                    }
+                    else if (fa == b && fb == a)
+                    {
+                        flip = false;
+                        oriented = true;
+                    }
+                }
+                if (oriented) break;
+            }
+        }
+        if (!oriented)
+        {
+            var newell = Vector3.Zero;
+            for (var i = 0; i < cycle.Count; i++)
+            {
+                var p = mesh.Vertices[cycle[i]];
+                var q = mesh.Vertices[cycle[(i + 1) % cycle.Count]];
+                newell += Vector3.Cross(p, q);
+            }
+            flip = newell.Y < 0;
+        }
+        if (flip) cycle.Reverse();
+        mesh.Faces.Add(cycle.ToArray());
+        return mesh.Faces.Count - 1;
+    }
+
+    /// <summary>
     /// Blender-style knife cut: splits faces along a polyline whose
     /// points lie on the mesh surface (local coordinates). Each
     /// polyline segment is clipped against every face it crosses;

@@ -78,6 +78,7 @@ public sealed partial class MainWindow
         vertexMenu.Items.Add(MenuItem("頂点をマージ...", () => _ = MergeAsync()));
         objectMenu.Items.Add(vertexMenu);
         var faceMenu = new MenuFlyoutSubItem { Text = "面" };
+        faceMenu.Items.Add(MenuItem("面を張る", MakeFaceActive));
         faceMenu.Items.Add(MenuItem("細分化", SubdivideActive));
         faceMenu.Items.Add(MenuItem("三角化", TriangulateActive));
         faceMenu.Items.Add(MenuItem("法線を反転", FlipActive));
@@ -471,6 +472,53 @@ public sealed partial class MainWindow
     /// surface to lay a cut polyline (snapping to vertices/edges),
     /// Enter or right-click confirms, Esc cancels.
     /// </summary>
+    /// <summary>
+    /// Blender-style face fill: creates a face from the selected
+    /// edges (when they form a cycle) or selected vertices.
+    /// </summary>
+    private void MakeFaceActive()
+    {
+        if (ActiveObject is not { } obj)
+        {
+            UpdateStatus("面を張るにはオブジェクトを選択してください。");
+            return;
+        }
+        if (ActiveLocked()) return;
+        var vertices = _mode switch
+        {
+            ComponentMode.Vertex => _selectedVertices.ToList(),
+            ComponentMode.Edge => _selectedEdges
+                .SelectMany(e => new[] { e.A, e.B }).Distinct().ToList(),
+            ComponentMode.Face => _selectedFaces
+                .Where(f => f >= 0 && f < obj.Faces.Count)
+                .SelectMany(f => obj.Faces[f]).Distinct().ToList(),
+            _ => new List<int>(),
+        };
+        var edges = _mode == ComponentMode.Edge
+            ? _selectedEdges.ToList()
+            : new List<(int A, int B)>();
+        if (vertices.Count < 3)
+        {
+            UpdateStatus("面を張るには頂点またはエッジを3つ以上" +
+                "選択してください。");
+            return;
+        }
+        var created = -1;
+        Execute(() => created = MeshOps.MakeFace(obj, vertices, edges),
+            "@:面を張る");
+        if (created < 0)
+        {
+            UpdateStatus("面を作成できませんでした" +
+                "（既に同じ面があるか、選択が不足しています）。");
+            return;
+        }
+        _mode = ComponentMode.Face;
+        ClearComponentSelection();
+        _selectedFaces.Add(created);
+        RefreshAll();
+        UpdateStatus("面を作成しました。");
+    }
+
     private void KnifeActive()
     {
         if (ActiveLocked()) return;

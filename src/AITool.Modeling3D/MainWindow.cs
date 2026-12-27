@@ -444,6 +444,8 @@ public sealed partial class MainWindow : Window
             "M4,1 A2.5,2.5 0 1 1 4,6 A2.5,2.5 0 1 1 4,1 Z " +
             "M12,10 A2.5,2.5 0 1 1 12,15 A2.5,2.5 0 1 1 12,10 Z " +
             "M5,5 L11,11 L9.8,12.2 L3.8,6.2 Z";
+        public const string MakeFace =
+            "F0 M2,2 L14,2 L14,14 L2,14 Z M2,2 L14,14 L14,2 Z";
         public const string Subdivide =
             "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
             "M7,1 L9,1 L9,15 L7,15 Z M1,7 L15,7 L15,9 L1,9 Z";
@@ -1089,6 +1091,7 @@ public sealed partial class MainWindow : Window
 
     private (string Label, Action Action, string Icon)[] FaceOperations() => new[]
     {
+        ("面を張る", (Action)MakeFaceActive, Icons.MakeFace),
         ("細分化", (Action)SubdivideActive, Icons.Subdivide),
         ("三角化", (Action)TriangulateActive, Icons.Triangulate),
         ("法線反転", (Action)FlipActive, Icons.Flip),
