@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
 using IronPython.Hosting;
 using Microsoft.Scripting.Hosting;
 
@@ -119,6 +120,10 @@ public sealed class PluginHost
         }
     }
 
+    /// <summary>Invokes a Python callable (no arguments).</summary>
+    public object? InvokeFunction(object function) =>
+        Engine.Operations.Invoke(function);
+
     internal void AddOperator(string label, string pluginName, object function)
     {
         Operators.Add(new Operator(label, pluginName, () =>
@@ -161,6 +166,7 @@ public sealed class PluginApi
     private readonly Func<IReadOnlyList<MeshObject>> _selected;
     private readonly Action<MeshObject> _select;
     private readonly Action<string> _log;
+    private readonly Func<object, bool, object?>? _invoke;
 
     internal PluginHost? Host { get; set; }
     internal string PluginName { get; set; } = "";
@@ -170,16 +176,110 @@ public sealed class PluginApi
         Func<MeshObject?> active,
         Func<IReadOnlyList<MeshObject>> selected,
         Action<MeshObject> select,
-        Action<string> log)
+        Action<string> log,
+        Func<object, bool, object?>? invoke = null)
     {
         _scene = scene;
         _active = active;
         _selected = selected;
         _select = select;
         _log = log;
+        _invoke = invoke;
     }
 
+    /// <summary>
+    /// Runs function() on the UI thread (for background-thread plugins
+    /// such as the Muse bridge) and returns its result. With undo=true
+    /// the call is recorded in the undo history.
+    /// </summary>
+    public object? invoke(object function, bool undo = false) =>
+        _invoke != null
+            ? _invoke(function, undo)
+            : Host?.InvokeFunction(function);
+
     public void log(object message) => _log($"[{PluginName}] {message}");
+
+    /// <summary>
+    /// Parses JSON into nested Dictionary/List/string/double/bool/null
+    /// (IronPython ships without the Python standard library, so no
+    /// `import json` in plugins).
+    /// </summary>
+    public object? json_parse(string text)
+    {
+        using var document = JsonDocument.Parse(text);
+        return ConvertJson(document.RootElement);
+    }
+
+    private static object? ConvertJson(JsonElement element) =>
+        element.ValueKind switch
+        {
+            JsonValueKind.Object => element.EnumerateObject()
+                .ToDictionary(p => p.Name, p => ConvertJson(p.Value)),
+            JsonValueKind.Array => element.EnumerateArray()
+                .Select(ConvertJson).ToList(),
+            JsonValueKind.String => element.GetString(),
+            JsonValueKind.Number => element.GetDouble(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null,
+        };
+
+    /// <summary>Serializes Python dict/list/primitives to JSON text.</summary>
+    public string json_stringify(object? value)
+    {
+        var builder = new StringBuilder();
+        WriteJson(builder, value);
+        return builder.ToString();
+    }
+
+    private static void WriteJson(StringBuilder builder, object? value)
+    {
+        switch (value)
+        {
+            case null:
+                builder.Append("null");
+                break;
+            case bool flag:
+                builder.Append(flag ? "true" : "false");
+                break;
+            case string text:
+                builder.Append(JsonSerializer.Serialize(text));
+                break;
+            case IDictionary dictionary:
+                builder.Append('{');
+                var first = true;
+                foreach (DictionaryEntry entry in dictionary)
+                {
+                    if (!first) builder.Append(',');
+                    first = false;
+                    builder.Append(JsonSerializer.Serialize(
+                        entry.Key?.ToString() ?? ""));
+                    builder.Append(':');
+                    WriteJson(builder, entry.Value);
+                }
+                builder.Append('}');
+                break;
+            case IEnumerable items:
+                builder.Append('[');
+                var firstItem = true;
+                foreach (var item in items)
+                {
+                    if (!firstItem) builder.Append(',');
+                    firstItem = false;
+                    WriteJson(builder, item);
+                }
+                builder.Append(']');
+                break;
+            case float or double or decimal or int or long or short
+                or byte or uint or ulong:
+                builder.Append(Convert.ToString(value,
+                    System.Globalization.CultureInfo.InvariantCulture));
+                break;
+            default:
+                builder.Append(JsonSerializer.Serialize(value.ToString()));
+                break;
+        }
+    }
 
     public string scene_name => _scene().Name;
 

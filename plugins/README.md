@@ -54,6 +54,8 @@ def register(api):
 | `api.create_material(name, color=None)` | マテリアルを作成 |
 | `api.register_operator(label, func)` | メニューコマンド登録 |
 | `api.log(message)` | ステータスバーへ出力 |
+| `api.invoke(func, undo=False)` | バックグラウンドスレッドからUIスレッドで実行（undo=Trueで履歴入り） |
+| `api.json_parse(text)` / `api.json_stringify(obj)` | JSON変換（標準ライブラリが無いため） |
 | `api.scene_name` | シーン名 |
 
 `add_mesh` の面は、法線が外を向く巻き方向
@@ -76,3 +78,29 @@ def register(api):
 
 プラグインは Blender のアドオンと同様、フル信頼で実行されます。
 信頼できるコードだけを置いてください。
+
+## Muse連携プラグイン（muse_bridge.py）
+
+Muse（AIエージェント）がファイル経由でアプリを操作するための
+ブリッジです。初回起動時にプラグインフォルダへ自動配置され、
+起動と同時にコマンド監視を開始します（「プラグイン」メニューの
+「Muse連携: 停止」で停止、ファイルを削除して再読み込みで無効化）。
+
+- コマンド: `%LocalAppData%\AITool.Modeling3D\commands\<任意>.json`
+- 結果: `%LocalAppData%\AITool.Modeling3D\commands\results\<同名>.json`
+  （`{"ok": true, "result": ...}` / `{"ok": false, "error": "..."}`）
+- 変更系コマンドはUndo履歴に入ります
+
+| action | パラメータ |
+|---|---|
+| `objects` | （シーン・アクティブ・オブジェクト一覧） |
+| `create_primitive` | `kind`, `name?`, `position?`/`rotation?`/`scale?`/`color?` |
+| `add_mesh` | `name`, `vertices`, `faces`, `uvs?`, トランスフォーム任意 |
+| `set_transform` | `name`, `position?`/`rotation?`/`scale?`/`color?`/`visible?` |
+| `select` / `delete` | `name` |
+| `add_mirror` | `name`, `axis?`（X/Y/Z） |
+| `materials` | （マテリアル一覧） |
+| `create_material` | `name`, `color?` |
+| `assign_material` | `name`, `material` |
+| `assign_material_to_faces` | `name`, `material`, `faces` |
+| `script` | `code`（`api` を使える任意のPythonコード） |

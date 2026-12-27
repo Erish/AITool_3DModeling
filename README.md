@@ -46,6 +46,8 @@ Blender のような 3D モデリングアプリ（Windows / WinUI 3）。
 - **Pythonプラグイン**: IronPython 組み込み（外部 Python 不要）。
   `%LocalAppData%\AITool.Modeling3D\plugins` の .py が起動時に読み込まれ、
   `register(api)` で登録したオペレーターが「プラグイン」メニューに並ぶ。
+  Muse連携プラグイン（muse_bridge.py）が自動配置され、ファイルキュー
+  （%LocalAppData%\AITool.Modeling3D\commands）経由でClaudeから操作できる。
   詳細は [plugins/README.md](plugins/README.md)
 - **履歴**: 元に戻す / やり直し（最大 60 ステップ）
 - **ファイル**: FBX のインポート/書き出し、`.ai3d` プロジェクト保存
