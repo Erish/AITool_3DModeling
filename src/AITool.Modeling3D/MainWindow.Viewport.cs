@@ -692,7 +692,8 @@ public sealed partial class MainWindow
         {
             var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
             foreach (var (a, b) in MeshOps.BevelPreview(
-                         bevelObject, _bevelEdges, _bevelDragWidth))
+                         bevelObject, _bevelEdges, _bevelDragWidth,
+                         _bevelSegments, _bevelProfile))
             {
                 AddOverlayLine(overlayLines, cam,
                     bevelObject.TransformPoint(a),

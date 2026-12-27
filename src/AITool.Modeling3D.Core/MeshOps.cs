@@ -541,11 +541,32 @@ public static class MeshOps
         return created.Distinct().ToList();
     }
 
-    /// <summary>Preview segments for a bevel of the given width.</summary>
+    /// <summary>
+    /// Point across a bevel at parameter s: profile 0 = flat,
+    /// 1 = arc bulging away from the original edge (inverted).
+    /// </summary>
+    private static Vector3 BevelProfilePoint(Vector3 pa, Vector3 pb,
+        Vector3 center, float s, float profile)
+    {
+        var flat = pa + (pb - pa) * s;
+        var ra = pa - center;
+        var rb = pb - center;
+        var dir = ra + (rb - ra) * s;
+        if (dir.LengthSquared() < 1e-12f) return flat;
+        var round = center + Vector3.Normalize(dir) *
+            (ra.Length() + (rb.Length() - ra.Length()) * s);
+        return flat - (round - flat) * profile;
+    }
+
+    /// <summary>
+    /// Preview segments for a bevel: one line per segment row plus
+    /// the profile lines at both ends, reflecting segments/profile.
+    /// </summary>
     public static List<(Vector3 A, Vector3 B)> BevelPreview(
         MeshObject mesh, IReadOnlyCollection<(int A, int B)> edges,
-        float width)
+        float width, int segments = 2, float profile = 0.5f)
     {
+        segments = Math.Clamp(segments, 1, 16);
         var selected = edges.Select(e => NormalizeEdge(e.A, e.B))
             .ToHashSet();
         var fractions = new List<float>();
@@ -566,10 +587,41 @@ public static class MeshOps
                 if (faceWidth > 1e-6f) fractions.Add(width / faceWidth);
             }
         }
-        if (fractions.Count == 0)
-            return new List<(Vector3, Vector3)>();
+        var result = new List<(Vector3, Vector3)>();
+        if (fractions.Count == 0) return result;
         var t = Math.Clamp(fractions.Average(), 0.01f, 0.49f);
-        return EdgeOffsetPreviewMulti(mesh, selected, t);
+        foreach (var edge in selected)
+        {
+            var sides = EdgeOffsetPreview(mesh, edge, t);
+            if (sides.Count != 2) continue;
+            var a0 = mesh.Vertices[edge.A];
+            var a1 = mesh.Vertices[edge.B];
+            (Vector3 Near, Vector3 Far) Orient((Vector3 A, Vector3 B) seg) =>
+                (seg.A - a0).LengthSquared() <=
+                (seg.B - a0).LengthSquared()
+                    ? (seg.A, seg.B) : (seg.B, seg.A);
+            var sideA = Orient(sides[0]);
+            var sideB = Orient(sides[1]);
+            var nearPoints = new List<Vector3>();
+            var farPoints = new List<Vector3>();
+            for (var i = 0; i <= segments; i++)
+            {
+                var s = (float)i / segments;
+                var near = BevelProfilePoint(sideA.Near, sideB.Near,
+                    a0, s, profile);
+                var far = BevelProfilePoint(sideA.Far, sideB.Far,
+                    a1, s, profile);
+                nearPoints.Add(near);
+                farPoints.Add(far);
+                result.Add((near, far));
+            }
+            for (var i = 0; i < segments; i++)
+            {
+                result.Add((nearPoints[i], nearPoints[i + 1]));
+                result.Add((farPoints[i], farPoints[i + 1]));
+            }
+        }
+        return result;
     }
 
     private static List<(int A, int B)> BevelSingleEdge(MeshObject mesh,
@@ -716,7 +768,8 @@ public static class MeshOps
                         : center + Vector3.Normalize(dir) *
                           (ra.Length() + (rb.Length() - ra.Length()) * s);
                     var index = mesh.Vertices.Count;
-                    mesh.Vertices.Add(flat + (round - flat) * profile);
+                    mesh.Vertices.Add(BevelProfilePoint(pa, pb, center,
+                        s, profile));
                     if (mesh.Uvs.Count > Math.Max(chainPoints[0][i],
                             chainPoints[1][i]))
                         mesh.Uvs.Add(mesh.Uvs[chainPoints[0][i]] +
