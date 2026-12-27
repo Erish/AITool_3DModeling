@@ -1512,9 +1512,9 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Scale factor for the current drag. Near the gizmo origin the scale is
-    /// uniform (all axes); on an axis handle it follows the mouse distance
-    /// along that axis on screen.
+    /// Scale factor for the current drag. The center handle scales
+    /// uniformly: drag right/up to enlarge, left/down to shrink. On an
+    /// axis handle it follows the mouse distance along that axis.
     /// </summary>
     private float ScaleDragFactor(Point point, double totalDx, double totalDy)
     {
@@ -1525,15 +1525,11 @@ public sealed partial class MainWindow
 
         if (_dragUniformScale || _dragAxis == Axis.None)
         {
-            var startDistance = Distance(_dragStart, centerPoint);
-            var currentDistance = Distance(point, centerPoint);
-            // Measured from the handle origin: the ratio of the cursor's
-            // distance from the origin, with a reference radius so that
-            // grabbing the origin itself does not jump.
-            const double referenceRadius = 60;
-            return (float)Math.Clamp(
-                (currentDistance + referenceRadius) /
-                (startDistance + referenceRadius), 0.01, 100);
+            // Center handle: dragging right or up enlarges, left or
+            // down shrinks (screen-space direction, exponential so
+            // both directions feel symmetric).
+            var signed = totalDx - totalDy;
+            return (float)Math.Clamp(Math.Exp(signed / 250.0), 0.01, 100);
         }
 
         var axisEnd = _dragCenter + AxisVector(_dragAxis) * GizmoLength(cam);
