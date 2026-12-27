@@ -49,7 +49,7 @@ public sealed partial class MainWindow
     // Cached-geometry invalidation keys (0 = nothing built).
     private int _uvMeshKey;
     private int _uvDotsKey;
-    private double _uvDotsScale; // scale the dot size was built for
+    private Point _uvDotsOffset; // pan translation applied to dots layer
 
     // Path segment endpoints per vertex, for drag-time point updates.
     private readonly Dictionary<int, List<(PathFigure? Figure,
@@ -137,8 +137,9 @@ public sealed partial class MainWindow
         BuildUvStaticLayer();
         _uvMeshLayer = new Canvas();
         _uvWorld.Children.Add(_uvMeshLayer);
-        _uvDotsLayer = new Canvas();
-        _uvWorld.Children.Add(_uvDotsLayer);
+        // Dots live in screen space so their size never changes with zoom.
+        _uvDotsLayer = new Canvas { IsHitTestVisible = false };
+        _uvCanvas.Children.Add(_uvDotsLayer);
         _uvBoxRect = new Rectangle
         {
             Stroke = Brush(255, 160, 40),
@@ -549,7 +550,8 @@ public sealed partial class MainWindow
         if (_uvDotsLayer == null) return;
         _uvDotsLayer.Children.Clear();
         _uvDotRefs.Clear();
-        _uvDotsScale = _uvScale;
+        _uvDotsOffset = new Point(0, 0);
+        _uvDotsLayer.RenderTransform = null;
 
         var normal = new PathGeometry();
         var selected = new PathGeometry();
@@ -558,7 +560,7 @@ public sealed partial class MainWindow
         {
             var isSelected = _uvSelection.Contains(i);
             if (!showAll && !isSelected) continue;
-            var radius = (isSelected ? 4.5 : 3.0) / _uvScale;
+            var radius = isSelected ? 4.5 : 3.0; // constant pixels
             var figure = UvDotFigure(obj, i, radius);
             (isSelected ? selected : normal).Figures.Add(figure);
         }
@@ -585,11 +587,12 @@ public sealed partial class MainWindow
     private PathFigure UvDotFigure(MeshObject obj, int vertex, double radius)
     {
         var uv = obj.Uvs[vertex];
+        var center = UvToScreen(uv);
         var figure = new PathFigure { IsClosed = true };
         // Square dot: corners (-r,-r), (r,-r), (r,r), (-r,r).
         for (var corner = 0; corner < 4; corner++)
         {
-            var point = DotCornerPoint(uv, radius, corner);
+            var point = DotCornerPoint(center, radius, corner);
             if (corner == 0)
             {
                 figure.StartPoint = point;
@@ -605,11 +608,11 @@ public sealed partial class MainWindow
         return figure;
     }
 
-    private static Point DotCornerPoint(Vector2 uv, double radius, int corner)
+    private static Point DotCornerPoint(Point center, double radius, int corner)
     {
         var dx = corner is 1 or 2 ? radius : -radius;
         var dy = corner is 2 or 3 ? radius : -radius;
-        return new Point(uv.X + dx, uv.Y + dy);
+        return new Point(center.X + dx, center.Y + dy);
     }
 
     private void AddUvDotRef(int vertex, PathFigure? figure,
@@ -638,11 +641,13 @@ public sealed partial class MainWindow
             }
             if (_uvDotRefs.TryGetValue(vertex, out var dots))
             {
-                var radius = (_uvSelection.Contains(vertex) ? 4.5 : 3.0) /
-                             _uvDotsScale;
+                var radius = _uvSelection.Contains(vertex) ? 4.5 : 3.0;
+                var center = UvToScreen(uv);
+                center = new Point(center.X - _uvDotsOffset.X,
+                    center.Y - _uvDotsOffset.Y);
                 foreach (var (figure, segment, corner) in dots)
                 {
-                    var dotPoint = DotCornerPoint(uv, radius, corner);
+                    var dotPoint = DotCornerPoint(center, radius, corner);
                     if (figure != null) figure.StartPoint = dotPoint;
                     if (segment != null) segment.Point = dotPoint;
                 }
@@ -651,22 +656,16 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Dot size follows zoom. Dots live in UV space, so without resizing
-    /// they grow with the zoom and cover the view in white squares;
-    /// resize immediately once the scale drifts enough, in place.
+    /// Dots are drawn in screen space at a constant pixel size; zooming
+    /// only repositions them, never resizes them.
     /// </summary>
     private void ScheduleUvDotsResize()
     {
-        if (_uvDotsScale <= 0) return;
-        var ratio = _uvScale / _uvDotsScale;
-        if (ratio is > 0.8 and < 1.25) return;
-        ResizeUvDotsNow();
-    }
-
-    private void ResizeUvDotsNow()
-    {
-        if (ActiveObject is not { } obj || _uvWindow == null) return;
-        _uvDotsScale = _uvScale;
+        if (ActiveObject is not { } obj || _uvWindow == null ||
+            _uvDotsLayer == null)
+            return;
+        _uvDotsOffset = new Point(0, 0);
+        _uvDotsLayer.RenderTransform = null;
         UpdateUvPoints(obj, _uvDotRefs.Keys, dotsOnly: true);
     }
 
@@ -752,11 +751,23 @@ public sealed partial class MainWindow
         switch (_uvDrag)
         {
             case UvDrag.Pan:
+                var panDelta = new Point(
+                    point.X - _uvDragStart.X, point.Y - _uvDragStart.Y);
                 _uvOffset = new Point(
-                    _uvOffset.X + point.X - _uvDragStart.X,
-                    _uvOffset.Y + point.Y - _uvDragStart.Y);
+                    _uvOffset.X + panDelta.X, _uvOffset.Y + panDelta.Y);
                 _uvDragStart = point;
                 ApplyUvTransform();
+                if (_uvDotsLayer != null)
+                {
+                    _uvDotsOffset = new Point(
+                        _uvDotsOffset.X + panDelta.X,
+                        _uvDotsOffset.Y + panDelta.Y);
+                    _uvDotsLayer.RenderTransform = new TranslateTransform
+                    {
+                        X = _uvDotsOffset.X,
+                        Y = _uvDotsOffset.Y,
+                    };
+                }
                 break;
             case UvDrag.Move:
                 if (ActiveObject is not { } obj || obj.Locked) break;
