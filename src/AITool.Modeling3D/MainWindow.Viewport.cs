@@ -757,8 +757,13 @@ public sealed partial class MainWindow
             }
         }
         if (Project(cam, center) is { } centerPoint)
-            AddOverlaySquare(overlayTriangles, cam, centerPoint.X, centerPoint.Y, 3,
-                new Vector4(1, 1, 1, 1));
+        {
+            // The scale tool's center handle scales uniformly on all axes.
+            var isScale = _tool == Tool.Scale;
+            AddOverlaySquare(overlayTriangles, cam, centerPoint.X, centerPoint.Y,
+                isScale ? 7 : 3,
+                isScale ? new Vector4(1, 0.85f, 0.2f, 1) : new Vector4(1, 1, 1, 1));
+        }
     }
 
     // ---------- overlay helpers (clip space) ----------
@@ -952,7 +957,8 @@ public sealed partial class MainWindow
 
     private Axis PickGizmoAxis(ViewKind view, Point point)
     {
-        if (_tool == Tool.Select || _tool == Tool.Rotate) return Axis.None;
+        if (_tool == Tool.Select) return Axis.None;
+        if (_tool == Tool.Rotate) return PickRotateRing(view, point);
         var cam = PaneCamera(view);
         var center = SelectionCenter();
         var length = GizmoLength(cam);
@@ -978,6 +984,64 @@ public sealed partial class MainWindow
         return best;
     }
 
+
+    /// <summary>Pick the rotate ring (X/Y/Z) under the cursor, if any.</summary>
+    private Axis PickRotateRing(ViewKind view, Point point)
+    {
+        var cam = PaneCamera(view);
+        var center = SelectionCenter();
+        var length = GizmoLength(cam);
+        var best = Axis.None;
+        var bestDistance = 14.0;
+        foreach (var (axis, direction) in new[]
+                 {
+                     (Axis.X, Vector3.UnitX),
+                     (Axis.Y, Vector3.UnitY),
+                     (Axis.Z, Vector3.UnitZ),
+                 })
+        {
+            var tangent = Math.Abs(direction.Y) > 0.9f
+                ? Vector3.UnitX
+                : Vector3.Normalize(Vector3.Cross(Vector3.UnitY, direction));
+            var bitangent = Vector3.Cross(direction, tangent);
+            Point? previous = null;
+            for (var i = 0; i <= 48; i++)
+            {
+                var angle = i / 48.0 * Math.PI * 2;
+                var world = center
+                    + tangent * (float)(Math.Cos(angle) * length)
+                    + bitangent * (float)(Math.Sin(angle) * length);
+                Point? current = Project(cam, world) is { } projected
+                    ? new Point(projected.X, projected.Y)
+                    : null;
+                if (previous is { } a && current is { } b)
+                {
+                    var distance = PointSegmentDistance(point, a, b);
+                    if (distance < bestDistance)
+                    {
+                        bestDistance = distance;
+                        best = axis;
+                    }
+                }
+                previous = current;
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// True when the cursor is near the gizmo origin (used for uniform
+    /// scaling with the scale tool).
+    /// </summary>
+    private bool IsNearGizmoCenter(ViewKind view, Point point)
+    {
+        var cam = PaneCamera(view);
+        if (Project(cam, SelectionCenter()) is not { } center) return false;
+        var dx = point.X - center.X;
+        var dy = point.Y - center.Y;
+        return dx * dx + dy * dy <= 20 * 20;
+    }
+
     // ---------- pointer interaction (Maya style) ----------
 
     private enum DragKind
@@ -1000,6 +1064,7 @@ public sealed partial class MainWindow
     private SceneDocument? _dragSnapshot;
     private bool _dragHistoryPushed;
     private Axis _dragAxis = Axis.None;
+    private bool _dragUniformScale;
     private Vector3 _dragCenter;
     private Dictionary<Guid, (Vector3 Position, Vector3 Rotation, Vector3 Scale)>
         _dragObjectStart = new();
@@ -1074,8 +1139,10 @@ public sealed partial class MainWindow
     {
         _dragSnapshot = _scene.Clone();
         _dragHistoryPushed = false;
-        _dragAxis = PickGizmoAxis(view, point);
-        if (_dragAxis == Axis.None) _dragAxis = _axisConstraint;
+        _dragUniformScale = _tool == Tool.Scale && IsNearGizmoCenter(view, point);
+        _dragAxis = _dragUniformScale ? Axis.None : PickGizmoAxis(view, point);
+        if (_dragAxis == Axis.None && !_dragUniformScale)
+            _dragAxis = _axisConstraint;
         _dragCenter = SelectionCenter();
         _dragObjectStart = SelectedObjects.ToDictionary(
             o => o.Id, o => (o.Position, o.RotationDegrees, o.Scale));
@@ -1187,14 +1254,14 @@ public sealed partial class MainWindow
             }
             case Tool.Rotate:
             {
-                var angle = (float)(totalDx * 0.5);
+                var angle = RotateDragAngle(point);
                 if (snap) angle = SnapValue(angle, 15f);
-                ApplyRotate(angle, (float)(totalDy * 0.5));
+                ApplyRotate(angle);
                 break;
             }
             case Tool.Scale:
             {
-                var factor = (float)Math.Max(0.01, 1 + totalDx * 0.005);
+                var factor = ScaleDragFactor(point, totalDx, totalDy);
                 if (snap) factor = Math.Max(0.1f, SnapValue(factor, 0.1f));
                 ApplyScale(factor);
                 break;
@@ -1203,6 +1270,77 @@ public sealed partial class MainWindow
         RefreshProperties();
         RenderViewport();
         UpdateTitle();
+    }
+
+
+    /// <summary>
+    /// Rotation angle for the current drag, measured around the gizmo
+    /// display center on the plane perpendicular to the grabbed ring's axis.
+    /// With no ring grabbed, rotates around the view axis.
+    /// </summary>
+    private float RotateDragAngle(Point point)
+    {
+        var cam = PaneCamera(_dragView);
+        var axis = _dragAxis == Axis.None ? cam.Forward : AxisVector(_dragAxis);
+        var start = PlaneIntersection(cam, _dragStart, _dragCenter, axis);
+        var current = PlaneIntersection(cam, point, _dragCenter, axis);
+        var startVector = start - _dragCenter;
+        var currentVector = current - _dragCenter;
+        if (startVector.LengthSquared() < 1e-10f ||
+            currentVector.LengthSquared() < 1e-10f)
+            return 0;
+        var sin = Vector3.Dot(axis,
+            Vector3.Cross(startVector, currentVector));
+        var cos = Vector3.Dot(startVector, currentVector);
+        return (float)(Math.Atan2(sin, cos) * 180.0 / Math.PI);
+    }
+
+    /// <summary>
+    /// Scale factor for the current drag. Near the gizmo origin the scale is
+    /// uniform (all axes); on an axis handle it follows the mouse distance
+    /// along that axis on screen.
+    /// </summary>
+    private float ScaleDragFactor(Point point, double totalDx, double totalDy)
+    {
+        var cam = PaneCamera(_dragView);
+        if (Project(cam, _dragCenter) is not { } center)
+            return (float)Math.Max(0.01, 1 + totalDx * 0.005);
+        var centerPoint = new Point(center.X, center.Y);
+
+        if (_dragUniformScale || _dragAxis == Axis.None)
+        {
+            var startDistance = Distance(_dragStart, centerPoint);
+            var currentDistance = Distance(point, centerPoint);
+            // Dragging outward from the origin grows, inward shrinks.
+            return (float)Math.Clamp(
+                1 + (currentDistance - startDistance) / 100.0, 0.01, 100);
+        }
+
+        var axisEnd = _dragCenter + AxisVector(_dragAxis) * GizmoLength(cam);
+        if (Project(cam, axisEnd) is not { } end)
+            return (float)Math.Max(0.01, 1 + totalDx * 0.005);
+        var axisScreenX = end.X - center.X;
+        var axisScreenY = end.Y - center.Y;
+        var axisScreenLength = Math.Sqrt(
+            axisScreenX * axisScreenX + axisScreenY * axisScreenY);
+        if (axisScreenLength < 8)
+            return (float)Math.Max(0.01, 1 + (totalDx - totalDy) * 0.005);
+        axisScreenX /= axisScreenLength;
+        axisScreenY /= axisScreenLength;
+        var startAlong = (_dragStart.X - center.X) * axisScreenX
+            + (_dragStart.Y - center.Y) * axisScreenY;
+        var currentAlong = (point.X - center.X) * axisScreenX
+            + (point.Y - center.Y) * axisScreenY;
+        if (Math.Abs(startAlong) < 8)
+            return (float)Math.Max(0.01, 1 + (currentAlong - startAlong) / 100.0);
+        return (float)Math.Clamp(currentAlong / startAlong, 0.01, 100);
+    }
+
+    private static double Distance(Point a, Point b)
+    {
+        var dx = a.X - b.X;
+        var dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
     }
 
     private static float SnapValue(float value, float step) =>
@@ -1224,12 +1362,16 @@ public sealed partial class MainWindow
         return current - start;
     }
 
-    private Vector3 PlaneIntersection(Camera cam, Point point, Vector3 planePoint)
+    private Vector3 PlaneIntersection(Camera cam, Point point, Vector3 planePoint) =>
+        PlaneIntersection(cam, point, planePoint, cam.Forward);
+
+    private Vector3 PlaneIntersection(Camera cam, Point point, Vector3 planePoint,
+        Vector3 planeNormal)
     {
         var (origin, direction) = ScreenRay(cam, point);
-        var denominator = Vector3.Dot(direction, cam.Forward);
+        var denominator = Vector3.Dot(direction, planeNormal);
         if (Math.Abs(denominator) < 1e-6f) return planePoint;
-        var t = Vector3.Dot(planePoint - origin, cam.Forward) / denominator;
+        var t = Vector3.Dot(planePoint - origin, planeNormal) / denominator;
         return origin + direction * t;
     }
 
@@ -1254,46 +1396,70 @@ public sealed partial class MainWindow
         }
     }
 
-    private void ApplyRotate(float angleDegrees, float verticalDegrees)
+    /// <summary>
+    /// Rotates around the gizmo display center (_dragCenter), around the
+    /// grabbed ring's axis (or the view axis when no ring was grabbed).
+    /// </summary>
+    private void ApplyRotate(float angleDegrees)
     {
+        var cam = PaneCamera(_dragView);
+        var axis = _dragAxis == Axis.None ? cam.Forward : AxisVector(_dragAxis);
+        var angleRadians = angleDegrees * MathF.PI / 180f;
+        var rotation = Matrix4x4.CreateFromAxisAngle(axis, angleRadians);
+
         if (_mode == ComponentMode.Object)
         {
             foreach (var obj in SelectedObjects)
             {
                 if (!_dragObjectStart.TryGetValue(obj.Id, out var start)) continue;
-                var rotation = start.Rotation;
-                switch (_dragAxis)
-                {
-                    case Axis.X: rotation.X += angleDegrees; break;
-                    case Axis.Y: rotation.Y += angleDegrees; break;
-                    case Axis.Z: rotation.Z += angleDegrees; break;
-                    default:
-                        rotation.Y += angleDegrees;
-                        rotation.X += verticalDegrees;
-                        break;
-                }
-                obj.RotationDegrees = rotation;
+                // Orbit the object position around the gizmo center.
+                obj.Position = _dragCenter + Vector3.Transform(
+                    start.Position - _dragCenter, rotation);
+                // Compose the world-axis rotation after the start rotation.
+                var startRad = start.Rotation * (MathF.PI / 180f);
+                var startRotation = Matrix4x4.CreateRotationZ(startRad.Z)
+                    * Matrix4x4.CreateRotationX(startRad.X)
+                    * Matrix4x4.CreateRotationY(startRad.Y);
+                obj.RotationDegrees = UnityEulerFromMatrix(
+                    startRotation * rotation);
             }
         }
         else if (ActiveObject is { } active)
         {
-            var axisWorld = _dragAxis == Axis.None
-                ? Vector3.UnitY
-                : AxisVector(_dragAxis);
-            var axisLocal = Vector3.Normalize(
-                WorldToLocalDirection(active, axisWorld));
-            var centerLocal = active.Vertices.Count > 0
-                ? WorldToLocalPoint(active, _dragCenter)
-                : Vector3.Zero;
-            var quaternion = Quaternion.CreateFromAxisAngle(axisLocal,
-                angleDegrees * MathF.PI / 180f);
             foreach (var i in SelectedComponentVertices())
             {
                 if (i >= _dragVertexStart.Count) continue;
-                active.Vertices[i] = centerLocal +
-                    Vector3.Transform(_dragVertexStart[i] - centerLocal, quaternion);
+                var worldStart = active.TransformPoint(_dragVertexStart[i]);
+                var worldRotated = _dragCenter + Vector3.Transform(
+                    worldStart - _dragCenter, rotation);
+                active.Vertices[i] = WorldToLocalPoint(active, worldRotated);
             }
         }
+    }
+
+    /// <summary>
+    /// Extracts Unity-order Euler degrees (R = Rz * Rx * Ry, row-vector)
+    /// from a rotation matrix.
+    /// </summary>
+    private static Vector3 UnityEulerFromMatrix(Matrix4x4 m)
+    {
+        var sinX = Math.Clamp(-m.M32, -1f, 1f);
+        var x = MathF.Asin(sinX);
+        float y;
+        float z;
+        if (MathF.Abs(MathF.Cos(x)) > 1e-4f)
+        {
+            y = MathF.Atan2(m.M31, m.M33);
+            z = MathF.Atan2(m.M12, m.M22);
+        }
+        else
+        {
+            // Gimbal lock: fold Z into Y.
+            z = 0;
+            y = MathF.Atan2(-m.M13, m.M11);
+        }
+        const float toDegrees = 180f / MathF.PI;
+        return new Vector3(x * toDegrees, y * toDegrees, z * toDegrees);
     }
 
     private void ApplyScale(float factor)
