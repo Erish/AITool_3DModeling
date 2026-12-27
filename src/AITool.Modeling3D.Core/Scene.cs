@@ -62,6 +62,9 @@ public sealed class MeshObject
     /// <summary>Edit lock: locked objects cannot be transformed or mesh-edited.</summary>
     public bool Locked { get; set; }
 
+    /// <summary>Non-destructive modifier stack, evaluated in order.</summary>
+    public List<MeshModifier> Modifiers { get; set; } = new();
+
     public MeshObject Clone() => new()
     {
         Id = Id,
@@ -76,6 +79,7 @@ public sealed class MeshObject
         Visible = Visible,
         SmoothShading = SmoothShading,
         Locked = Locked,
+        Modifiers = Modifiers.Select(m => m.Clone()).ToList(),
     };
 
     /// <summary>Local-to-world matrix (row-vector convention, as in System.Numerics).</summary>
@@ -148,11 +152,12 @@ public sealed class MeshObject
 
     public (Vector3 Min, Vector3 Max) BoundsWorld()
     {
-        if (Vertices.Count == 0) return (Position, Position);
+        var evaluated = ModifierEvaluation.Evaluate(this);
+        if (evaluated.Vertices.Count == 0) return (Position, Position);
         var m = WorldMatrix();
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
-        foreach (var v in Vertices)
+        foreach (var v in evaluated.Vertices)
         {
             var w = Vector3.Transform(v, m);
             min = Vector3.Min(min, w);
@@ -185,7 +190,8 @@ public sealed class MeshObject
         return edges;
     }
 
-    public int TriangleCount => Faces.Sum(f => Math.Max(0, f.Length - 2));
+    /// <summary>Evaluated triangle count (modifiers included).</summary>
+    public int TriangleCount => ModifierEvaluation.Evaluate(this).TriangleCount;
 }
 
 public sealed class SceneDocument

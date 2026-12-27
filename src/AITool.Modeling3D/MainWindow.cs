@@ -107,6 +107,7 @@ public sealed partial class MainWindow : Window
     private readonly NumberBox[] _scaleBoxes = new NumberBox[3];
     private Border _materialSwatch = null!;
     private ToggleSwitch _smoothToggle = null!;
+    private StackPanel _modifierStack = null!;
     private readonly Dictionary<Tool, ToggleButton> _toolButtons = new();
     private readonly Dictionary<ComponentMode, ToggleButton> _modeButtons = new();
     private bool _refreshingPanel;
@@ -879,6 +880,12 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(10),
             Background = Brush(51, 51, 51),
         };
+        var page3 = new StackPanel
+        {
+            Spacing = 6,
+            Padding = new Thickness(10),
+            Background = Brush(51, 51, 51),
+        };
 
         page1.Children.Add(new TextBlock { Text = "プロパティ", FontSize = 13 });
         _nameBox = new TextBox { Header = "名前", FontSize = 12 };
@@ -938,6 +945,24 @@ public sealed partial class MainWindow : Window
         };
         page2.Children.Add(_smoothToggle);
 
+        // Page 3: modifier stack (non-destructive, evaluated in order).
+        page3.Children.Add(new TextBlock
+            { Text = "モディファイア", FontSize = 13 });
+        var addMirror = new Button
+        {
+            Content = "ミラーを追加",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        addMirror.Click += (_, _) =>
+        {
+            if (ActiveObject is not { } obj || obj.Locked) return;
+            Execute(() => obj.Modifiers.Add(new MirrorModifier()));
+        };
+        page3.Children.Add(addMirror);
+        _modifierStack = new StackPanel { Spacing = 8 };
+        page3.Children.Add(_modifierStack);
+
         var page1Scroll = new ScrollViewer
         {
             Content = page1,
@@ -946,6 +971,12 @@ public sealed partial class MainWindow : Window
         var page2Scroll = new ScrollViewer
         {
             Content = page2,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Visibility = Visibility.Collapsed,
+        };
+        var page3Scroll = new ScrollViewer
+        {
+            Content = page3,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Visibility = Visibility.Collapsed,
         };
@@ -963,17 +994,27 @@ public sealed partial class MainWindow : Window
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        void ShowPage(bool first)
+        var page3Button = new ToggleButton
         {
-            page1Scroll.Visibility = first
+            Content = "モディファイア",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        void ShowPage(int page)
+        {
+            page1Scroll.Visibility = page == 0
                 ? Visibility.Visible : Visibility.Collapsed;
-            page2Scroll.Visibility = first
-                ? Visibility.Collapsed : Visibility.Visible;
-            page1Button.IsChecked = first;
-            page2Button.IsChecked = !first;
+            page2Scroll.Visibility = page == 1
+                ? Visibility.Visible : Visibility.Collapsed;
+            page3Scroll.Visibility = page == 2
+                ? Visibility.Visible : Visibility.Collapsed;
+            page1Button.IsChecked = page == 0;
+            page2Button.IsChecked = page == 1;
+            page3Button.IsChecked = page == 2;
         }
-        page1Button.Click += (_, _) => ShowPage(true);
-        page2Button.Click += (_, _) => ShowPage(false);
+        page1Button.Click += (_, _) => ShowPage(0);
+        page2Button.Click += (_, _) => ShowPage(1);
+        page3Button.Click += (_, _) => ShowPage(2);
 
         var tabBar = new Grid
         {
@@ -981,14 +1022,17 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(8, 8, 8, 0),
             Background = Brush(51, 51, 51),
         };
-        tabBar.ColumnDefinitions.Add(new ColumnDefinition
-            { Width = new GridLength(1, GridUnitType.Star) });
-        tabBar.ColumnDefinitions.Add(new ColumnDefinition
-            { Width = new GridLength(1, GridUnitType.Star) });
+        for (var i = 0; i < 3; i++)
+        {
+            tabBar.ColumnDefinitions.Add(new ColumnDefinition
+                { Width = new GridLength(1, GridUnitType.Star) });
+        }
         Grid.SetColumn(page1Button, 0);
         Grid.SetColumn(page2Button, 1);
+        Grid.SetColumn(page3Button, 2);
         tabBar.Children.Add(page1Button);
         tabBar.Children.Add(page2Button);
+        tabBar.Children.Add(page3Button);
 
         var root = new Grid { Background = Brush(51, 51, 51) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -997,9 +1041,11 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(tabBar, 0);
         Grid.SetRow(page1Scroll, 1);
         Grid.SetRow(page2Scroll, 1);
+        Grid.SetRow(page3Scroll, 1);
         root.Children.Add(tabBar);
         root.Children.Add(page1Scroll);
         root.Children.Add(page2Scroll);
+        root.Children.Add(page3Scroll);
         return root;
     }
 
@@ -1261,10 +1307,154 @@ public sealed partial class MainWindow : Window
                 _materialNameText.Text = obj == null
                     ? "マテリアル: (未選択)"
                     : $"マテリアル: {obj.Material.Name}";
+            RefreshModifierPanel(obj);
         }
         finally
         {
             _refreshingPanel = false;
+        }
+    }
+
+    private void RefreshModifierPanel(MeshObject? obj)
+    {
+        if (_modifierStack == null) return;
+        _modifierStack.Children.Clear();
+        if (obj == null)
+        {
+            _modifierStack.Children.Add(new TextBlock
+                { Text = "(未選択)", FontSize = 12 });
+            return;
+        }
+        if (obj.Modifiers.Count == 0)
+        {
+            _modifierStack.Children.Add(new TextBlock
+            {
+                Text = "モディファイアはありません",
+                FontSize = 12,
+            });
+            return;
+        }
+        for (var i = 0; i < obj.Modifiers.Count; i++)
+        {
+            var modifier = obj.Modifiers[i];
+            var index = i;
+            var card = new StackPanel
+            {
+                Spacing = 4,
+                Padding = new Thickness(8),
+                Background = Brush(62, 62, 62),
+            };
+            var header = new Grid { ColumnSpacing = 4 };
+            header.ColumnDefinitions.Add(new ColumnDefinition
+                { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition
+                { Width = GridLength.Auto });
+            var title = new TextBlock
+            {
+                Text = modifier.Name,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(title, 0);
+            header.Children.Add(title);
+            var enabled = new ToggleSwitch
+            {
+                IsOn = modifier.Enabled,
+                FontSize = 11,
+                MinWidth = 0,
+            };
+            enabled.Toggled += (_, _) =>
+            {
+                if (_refreshingPanel) return;
+                Execute(() => modifier.Enabled = enabled.IsOn);
+            };
+            Grid.SetColumn(enabled, 1);
+            header.Children.Add(enabled);
+            card.Children.Add(header);
+
+            if (modifier is MirrorModifier mirror)
+            {
+                var axisRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 4,
+                };
+                axisRow.Children.Add(new TextBlock
+                {
+                    Text = "軸:",
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                foreach (var axis in new[] { Axis.X, Axis.Y, Axis.Z })
+                {
+                    var axisButton = new ToggleButton
+                    {
+                        Content = axis.ToString(),
+                        FontSize = 12,
+                        IsChecked = mirror.MirrorAxis == axis,
+                    };
+                    var captured = axis;
+                    axisButton.Click += (_, _) =>
+                        Execute(() => mirror.MirrorAxis = captured);
+                    axisRow.Children.Add(axisButton);
+                }
+                card.Children.Add(axisRow);
+                var merge = new ToggleSwitch
+                {
+                    Header = "平面上の頂点をマージ",
+                    FontSize = 11,
+                    IsOn = mirror.Merge,
+                };
+                merge.Toggled += (_, _) =>
+                {
+                    if (_refreshingPanel) return;
+                    Execute(() => mirror.Merge = merge.IsOn);
+                };
+                card.Children.Add(merge);
+            }
+
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+            };
+            Button SmallButton(string text, Action onClick)
+            {
+                var button = new Button { Content = text, FontSize = 11 };
+                button.Click += (_, _) => onClick();
+                return button;
+            }
+            actions.Children.Add(SmallButton("適用", () =>
+            {
+                if (obj.Locked) return;
+                Execute(() =>
+                {
+                    ModifierEvaluation.ApplyToBase(obj, modifier);
+                    ClearComponentSelection();
+                });
+            }));
+            actions.Children.Add(SmallButton("↑", () =>
+            {
+                if (index == 0) return;
+                Execute(() =>
+                {
+                    obj.Modifiers.RemoveAt(index);
+                    obj.Modifiers.Insert(index - 1, modifier);
+                });
+            }));
+            actions.Children.Add(SmallButton("↓", () =>
+            {
+                if (index >= obj.Modifiers.Count - 1) return;
+                Execute(() =>
+                {
+                    obj.Modifiers.RemoveAt(index);
+                    obj.Modifiers.Insert(index + 1, modifier);
+                });
+            }));
+            actions.Children.Add(SmallButton("削除", () =>
+                Execute(() => obj.Modifiers.Remove(modifier))));
+            card.Children.Add(actions);
+            _modifierStack.Children.Add(card);
         }
     }
 

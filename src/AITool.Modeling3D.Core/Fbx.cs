@@ -131,10 +131,12 @@ public static class Fbx
     {
         var geometry = new Node("Geometry", id, $"Geometry::{obj.Name}", "Mesh");
 
-        var vertices = new double[obj.Vertices.Count * 3];
-        for (var i = 0; i < obj.Vertices.Count; i++)
+        // Modifiers are baked into the exported geometry.
+        var evaluated = ModifierEvaluation.Evaluate(obj);
+        var vertices = new double[evaluated.Vertices.Count * 3];
+        for (var i = 0; i < evaluated.Vertices.Count; i++)
         {
-            var v = Mirror(obj.Vertices[i]);
+            var v = Mirror(evaluated.Vertices[i]);
             vertices[i * 3] = v.X;
             vertices[i * 3 + 1] = v.Y;
             vertices[i * 3 + 2] = v.Z;
@@ -145,11 +147,11 @@ public static class Fbx
         var polygonIndices = new List<int>();
         var normals = new List<double>();
         var uvs = new List<double>();
-        var vertexNormals = obj.VertexNormalsLocal();
-        for (var faceIndex = 0; faceIndex < obj.Faces.Count; faceIndex++)
+        var vertexNormals = evaluated.VertexNormals();
+        for (var faceIndex = 0; faceIndex < evaluated.Faces.Count; faceIndex++)
         {
-            var face = obj.Faces[faceIndex];
-            var faceNormal = obj.FaceNormalLocal(faceIndex);
+            var face = evaluated.Faces[faceIndex];
+            var faceNormal = evaluated.FaceNormal(faceIndex);
             for (var i = face.Length - 1; i >= 0; i--)
             {
                 var index = face[i];
@@ -158,7 +160,7 @@ public static class Fbx
                 normals.Add(n.X);
                 normals.Add(n.Y);
                 normals.Add(n.Z);
-                var uv = index < obj.Uvs.Count ? obj.Uvs[index] : Vector2.Zero;
+                var uv = index < evaluated.Uvs.Count ? evaluated.Uvs[index] : Vector2.Zero;
                 uvs.Add(uv.X);
                 uvs.Add(uv.Y);
             }

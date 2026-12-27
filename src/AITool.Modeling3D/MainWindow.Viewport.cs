@@ -500,13 +500,20 @@ public sealed partial class MainWindow
         {
             if (!obj.Visible || obj.Vertices.Count == 0) continue;
             var matrix = obj.WorldMatrix();
-            var worldVertices = obj.Vertices
+            // Render the evaluated mesh (modifier stack applied);
+            // component overlays below still use the base mesh.
+            var evaluated = ModifierEvaluation.Evaluate(obj);
+            var worldVertices = evaluated.Vertices
                 .Select(v => Vector3.Transform(v, matrix)).ToArray();
-            var vertexNormals = obj.VertexNormalsLocal()
+            var vertexNormals = evaluated.VertexNormals()
                 .Select(n => obj.TransformDirection(n)).ToArray();
             var selected = _selectedObjects.Contains(obj.Id);
             var isActive = obj.Id == _activeObjectId;
-            if (isActive) _activeWorldVertices = worldVertices;
+            if (isActive)
+            {
+                _activeWorldVertices = obj.Vertices
+                    .Select(v => Vector3.Transform(v, matrix)).ToArray();
+            }
 
             var baseColor = _shading switch
             {
@@ -518,11 +525,12 @@ public sealed partial class MainWindow
                 baseColor = baseColor.Mix(new Rgb(1, 0.55, 0.1), 0.22);
             var color = baseColor.ToVector4();
 
-            for (var faceIndex = 0; faceIndex < obj.Faces.Count; faceIndex++)
+            for (var faceIndex = 0; faceIndex < evaluated.Faces.Count; faceIndex++)
             {
-                var face = obj.Faces[faceIndex];
+                var face = evaluated.Faces[faceIndex];
                 if (face.Length < 3) continue;
-                var faceNormal = obj.TransformDirection(obj.FaceNormalLocal(faceIndex));
+                var faceNormal = obj.TransformDirection(
+                    evaluated.FaceNormal(faceIndex));
                 for (var i = 1; i + 1 < face.Length; i++)
                 {
                     foreach (var index in new[] { face[0], face[i], face[i + 1] })
@@ -535,6 +543,7 @@ public sealed partial class MainWindow
                     }
                 }
                 if (isActive && _mode == ComponentMode.Face &&
+                    faceIndex < obj.Faces.Count &&
                     _selectedFaces.Contains(faceIndex))
                 {
                     var highlightColor = new Rgb(1, 0.55, 0.1).ToVector4(0.45);
@@ -556,9 +565,11 @@ public sealed partial class MainWindow
                 var edgeColor = (_shading == ShadingMode.Wireframe
                     ? (selected ? new Rgb(1, 0.7, 0.3) : new Rgb(0.75, 0.75, 0.78))
                     : new Rgb(0.12, 0.12, 0.13)).ToVector4();
-                foreach (var (a, b) in obj.GetEdges())
+                foreach (var (a, b) in evaluated.GetEdges())
                 {
-                    var isSelectedEdge = isActive && _mode == ComponentMode.Edge &&
+                    var isSelectedEdge = isActive &&
+                        _mode == ComponentMode.Edge &&
+                        obj.Modifiers.All(m => !m.Enabled) &&
                         _selectedEdges.Contains((a, b));
                     var lineColor = isSelectedEdge
                         ? new Rgb(1, 0.55, 0.1).ToVector4()

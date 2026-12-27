@@ -34,6 +34,17 @@ public static class ProjectFile
         public bool Visible { get; set; } = true;
         public bool SmoothShading { get; set; }
         public bool Locked { get; set; }
+        public List<ModifierDto> Modifiers { get; set; } = new();
+    }
+
+    private sealed class ModifierDto
+    {
+        public string Type { get; set; } = "";
+        public string Name { get; set; } = "";
+        public bool Enabled { get; set; } = true;
+        public string Axis { get; set; } = "X";
+        public bool Merge { get; set; } = true;
+        public float MergeDistance { get; set; } = 0.001f;
     }
 
     private static readonly JsonSerializerOptions Options = new()
@@ -62,6 +73,7 @@ public static class ProjectFile
                 Visible = o.Visible,
                 SmoothShading = o.SmoothShading,
                 Locked = o.Locked,
+                Modifiers = o.Modifiers.Select(ToDto).ToList(),
             }).ToList(),
         };
         return JsonSerializer.Serialize(dto, Options);
@@ -94,10 +106,45 @@ public static class ProjectFile
                 Visible = o.Visible,
                 SmoothShading = o.SmoothShading,
                 Locked = o.Locked,
+                Modifiers = o.Modifiers.Select(FromDto)
+                    .Where(m => m != null).Cast<MeshModifier>().ToList(),
             });
         }
         return scene;
     }
+
+    private static ModifierDto ToDto(MeshModifier modifier) => modifier switch
+    {
+        MirrorModifier mirror => new ModifierDto
+        {
+            Type = mirror.TypeId,
+            Name = mirror.Name,
+            Enabled = mirror.Enabled,
+            Axis = mirror.MirrorAxis.ToString(),
+            Merge = mirror.Merge,
+            MergeDistance = mirror.MergeDistance,
+        },
+        _ => new ModifierDto
+        {
+            Type = modifier.TypeId,
+            Name = modifier.Name,
+            Enabled = modifier.Enabled,
+        },
+    };
+
+    private static MeshModifier? FromDto(ModifierDto dto) => dto.Type switch
+    {
+        "mirror" => new MirrorModifier
+        {
+            Name = string.IsNullOrEmpty(dto.Name) ? "ミラー" : dto.Name,
+            Enabled = dto.Enabled,
+            MirrorAxis = Enum.TryParse<Axis>(dto.Axis, out var axis)
+                ? axis : Axis.X,
+            Merge = dto.Merge,
+            MergeDistance = dto.MergeDistance,
+        },
+        _ => null,
+    };
 
     private static Vector3 ToVector3(float[] values, Vector3 fallback) =>
         values.Length >= 3 ? new Vector3(values[0], values[1], values[2]) : fallback;
