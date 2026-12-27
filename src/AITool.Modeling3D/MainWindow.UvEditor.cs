@@ -144,6 +144,20 @@ public sealed partial class MainWindow
         _uvScreenLayer = new Canvas { IsHitTestVisible = false };
         _uvEdgesLayer = new Canvas { IsHitTestVisible = false };
         _uvDotsLayer = new Canvas { IsHitTestVisible = false };
+        _uvGridPath = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Stroke = Brush(90, 90, 96),
+            StrokeThickness = 0.5,
+            IsHitTestVisible = false,
+        };
+        _uvAreaStroke = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Stroke = Brush(200, 200, 200),
+            StrokeThickness = 1.5,
+            IsHitTestVisible = false,
+        };
+        _uvScreenLayer.Children.Add(_uvGridPath);
+        _uvScreenLayer.Children.Add(_uvAreaStroke);
         _uvScreenLayer.Children.Add(_uvEdgesLayer);
         _uvScreenLayer.Children.Add(_uvDotsLayer);
         _uvCanvas.Children.Add(_uvScreenLayer);
@@ -288,10 +302,6 @@ public sealed partial class MainWindow
                 _uvScale, 0, 0, -_uvScale,
                 _uvOffset.X, _uvOffset.Y + _uvScale),
         };
-        if (_uvGridPath != null)
-            _uvGridPath.StrokeThickness = 0.5 / _uvScale;
-        if (_uvAreaStroke != null)
-            _uvAreaStroke.StrokeThickness = 1.5 / _uvScale;
     }
 
     private void ApplyUvCheckerVisibility()
@@ -304,7 +314,7 @@ public sealed partial class MainWindow
                 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>Checkerboard + grid + 0..1 border, built once in UV space.</summary>
+    /// <summary>Checkerboard in UV space (magnifies with zoom, as intended).</summary>
     private void BuildUvStaticLayer()
     {
         if (_uvWorld == null) return;
@@ -334,28 +344,6 @@ public sealed partial class MainWindow
         };
         _uvWorld.Children.Add(_uvAreaFill);
 
-        var grid = new PathGeometry();
-        for (var i = 1; i < 10; i++)
-        {
-            var p = i / 10.0;
-            grid.Figures.Add(LineFigure(p, 0, p, 1));
-            grid.Figures.Add(LineFigure(0, p, 1, p));
-        }
-        _uvGridPath = new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Data = grid,
-            Stroke = Brush(90, 90, 96),
-            IsHitTestVisible = false,
-        };
-        _uvWorld.Children.Add(_uvGridPath);
-
-        _uvAreaStroke = new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Data = new PathGeometry { Figures = { SquareFigure(0, 0, 1) } },
-            Stroke = Brush(200, 200, 200),
-            IsHitTestVisible = false,
-        };
-        _uvWorld.Children.Add(_uvAreaStroke);
         ApplyUvCheckerVisibility();
     }
 
@@ -388,6 +376,7 @@ public sealed partial class MainWindow
         if (_uvCanvas == null || _uvWorld == null) return;
         if (!_uvFitted) FitUvView();
         ApplyUvTransform();
+        if (_uvGridPath?.Data == null) UpdateUvGridGeometry();
 
         if (ActiveObject is not { } obj)
         {
@@ -496,7 +485,7 @@ public sealed partial class MainWindow
             _uvMeshLayer.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = geometry,
-                Fill = new SolidColorBrush(Color.FromArgb(110,
+                Fill = new SolidColorBrush(Color.FromArgb(40,
                     (byte)(Math.Clamp(material.R, 0, 1) * 255),
                     (byte)(Math.Clamp(material.G, 0, 1) * 255),
                     (byte)(Math.Clamp(material.B, 0, 1) * 255))),
@@ -508,7 +497,7 @@ public sealed partial class MainWindow
             _uvMeshLayer.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
             {
                 Data = selectedFill,
-                Fill = new SolidColorBrush(Color.FromArgb(140, 240, 140, 40)),
+                Fill = new SolidColorBrush(Color.FromArgb(70, 240, 140, 40)),
                 IsHitTestVisible = false,
             });
         }
@@ -686,7 +675,49 @@ public sealed partial class MainWindow
             return;
         _uvScreenOffset = new Point(0, 0);
         _uvScreenLayer.RenderTransform = null;
+        UpdateUvGridGeometry();
         UpdateUvPoints(obj, _uvCornerRefs.Keys);
+    }
+
+    /// <summary>0.1 grid + 0..1 border in screen space (constant width).</summary>
+    private void UpdateUvGridGeometry()
+    {
+        if (_uvGridPath == null || _uvAreaStroke == null) return;
+        Point Local(Vector2 uv)
+        {
+            var point = UvToScreen(uv);
+            return new Point(point.X - _uvScreenOffset.X,
+                point.Y - _uvScreenOffset.Y);
+        }
+        var grid = new PathGeometry();
+        for (var i = 1; i < 10; i++)
+        {
+            var p = i / 10f;
+            grid.Figures.Add(LineFigurePoints(
+                Local(new Vector2(p, 0)), Local(new Vector2(p, 1))));
+            grid.Figures.Add(LineFigurePoints(
+                Local(new Vector2(0, p)), Local(new Vector2(1, p))));
+        }
+        _uvGridPath.Data = grid;
+        var border = new PathFigure
+        {
+            StartPoint = Local(Vector2.Zero),
+            IsClosed = true,
+        };
+        border.Segments.Add(new LineSegment
+            { Point = Local(new Vector2(1, 0)) });
+        border.Segments.Add(new LineSegment
+            { Point = Local(Vector2.One) });
+        border.Segments.Add(new LineSegment
+            { Point = Local(new Vector2(0, 1)) });
+        _uvAreaStroke.Data = new PathGeometry { Figures = { border } };
+    }
+
+    private static PathFigure LineFigurePoints(Point a, Point b)
+    {
+        var figure = new PathFigure { StartPoint = a };
+        figure.Segments.Add(new LineSegment { Point = b });
+        return figure;
     }
 
     private void UpdateUvStatus(MeshObject obj)
