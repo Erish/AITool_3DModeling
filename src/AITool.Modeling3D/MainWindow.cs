@@ -428,7 +428,7 @@ public sealed partial class MainWindow : Window
 
     private Grid BuildSidePanel()
     {
-        // Page 1: properties + mesh editing. Page 2: material.
+        // Page 1: properties. Page 2: material. Page 3: mesh editing.
         var page1 = new StackPanel
         {
             Spacing = 6,
@@ -436,6 +436,12 @@ public sealed partial class MainWindow : Window
             Background = Brush(51, 51, 51),
         };
         var page2 = new StackPanel
+        {
+            Spacing = 6,
+            Padding = new Thickness(10),
+            Background = Brush(51, 51, 51),
+        };
+        var page3 = new StackPanel
         {
             Spacing = 6,
             Padding = new Thickness(10),
@@ -469,12 +475,7 @@ public sealed partial class MainWindow : Window
         _statsText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
         page1.Children.Add(_statsText);
 
-        page1.Children.Add(new TextBlock
-        {
-            Text = "メッシュ編集",
-            FontSize = 13,
-            Margin = new Thickness(0, 8, 0, 0),
-        });
+        page3.Children.Add(new TextBlock { Text = "メッシュ編集", FontSize = 13 });
         var ops = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
         ops.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
@@ -511,7 +512,7 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(button, i % 2);
             ops.Children.Add(button);
         }
-        page1.Children.Add(ops);
+        page3.Children.Add(ops);
 
         // Page 2: material-related controls.
         page2.Children.Add(new TextBlock { Text = "マテリアル", FontSize = 13 });
@@ -563,6 +564,12 @@ public sealed partial class MainWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Visibility = Visibility.Collapsed,
         };
+        var page3Scroll = new ScrollViewer
+        {
+            Content = page3,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Visibility = Visibility.Collapsed,
+        };
 
         var page1Button = new ToggleButton
         {
@@ -577,17 +584,27 @@ public sealed partial class MainWindow : Window
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        void ShowPage(bool first)
+        var page3Button = new ToggleButton
         {
-            page1Scroll.Visibility = first
+            Content = "メッシュ編集",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        void ShowPage(int page)
+        {
+            page1Scroll.Visibility = page == 0
                 ? Visibility.Visible : Visibility.Collapsed;
-            page2Scroll.Visibility = first
-                ? Visibility.Collapsed : Visibility.Visible;
-            page1Button.IsChecked = first;
-            page2Button.IsChecked = !first;
+            page2Scroll.Visibility = page == 1
+                ? Visibility.Visible : Visibility.Collapsed;
+            page3Scroll.Visibility = page == 2
+                ? Visibility.Visible : Visibility.Collapsed;
+            page1Button.IsChecked = page == 0;
+            page2Button.IsChecked = page == 1;
+            page3Button.IsChecked = page == 2;
         }
-        page1Button.Click += (_, _) => ShowPage(true);
-        page2Button.Click += (_, _) => ShowPage(false);
+        page1Button.Click += (_, _) => ShowPage(0);
+        page2Button.Click += (_, _) => ShowPage(1);
+        page3Button.Click += (_, _) => ShowPage(2);
 
         var tabBar = new Grid
         {
@@ -599,10 +616,14 @@ public sealed partial class MainWindow : Window
             { Width = new GridLength(1, GridUnitType.Star) });
         tabBar.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
+        tabBar.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(page1Button, 0);
         Grid.SetColumn(page2Button, 1);
+        Grid.SetColumn(page3Button, 2);
         tabBar.Children.Add(page1Button);
         tabBar.Children.Add(page2Button);
+        tabBar.Children.Add(page3Button);
 
         var root = new Grid { Background = Brush(51, 51, 51) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -611,9 +632,11 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(tabBar, 0);
         Grid.SetRow(page1Scroll, 1);
         Grid.SetRow(page2Scroll, 1);
+        Grid.SetRow(page3Scroll, 1);
         root.Children.Add(tabBar);
         root.Children.Add(page1Scroll);
         root.Children.Add(page2Scroll);
+        root.Children.Add(page3Scroll);
         return root;
     }
 
