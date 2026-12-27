@@ -59,11 +59,6 @@ public sealed partial class MainWindow
         mesh.Items.Add(MenuItem("エッジループ (選択エッジ)", EdgeLoopActive));
         mesh.Items.Add(MenuItem("エッジオフセット (選択エッジ)", EdgeOffsetActive));
         mesh.Items.Add(MenuItem("インセット (選択フェース)", () => _ = InsetAsync()));
-        mesh.Items.Add(MenuItem("細分化", SubdivideActive));
-        mesh.Items.Add(new MenuFlyoutSeparator());
-        mesh.Items.Add(MenuItem("法線を反転", FlipActive));
-        mesh.Items.Add(MenuItem("三角化", TriangulateActive));
-        mesh.Items.Add(MenuItem("頂点をマージ...", () => _ = MergeAsync()));
         mesh.Items.Add(new MenuFlyoutSeparator());
         mesh.Items.Add(MenuItem("スムーズシェーディング", () => SetSmooth(true)));
         mesh.Items.Add(MenuItem("フラットシェーディング", () => SetSmooth(false)));
@@ -77,6 +72,16 @@ public sealed partial class MainWindow
         objectMenu.Items.Add(MenuItem("選択フェースを分離", SeparateSelectedFaces));
         objectMenu.Items.Add(MenuItem("選択オブジェクトを結合", CombineSelected));
         objectMenu.Items.Add(MenuItem("原点を中心へ移動", CenterOriginActive));
+        objectMenu.Items.Add(new MenuFlyoutSeparator());
+        var vertexMenu = new MenuFlyoutSubItem { Text = "頂点" };
+        vertexMenu.Items.Add(MenuItem("頂点を接続 (J)", ConnectVerticesActive));
+        vertexMenu.Items.Add(MenuItem("頂点をマージ...", () => _ = MergeAsync()));
+        objectMenu.Items.Add(vertexMenu);
+        var faceMenu = new MenuFlyoutSubItem { Text = "面" };
+        faceMenu.Items.Add(MenuItem("細分化", SubdivideActive));
+        faceMenu.Items.Add(MenuItem("三角化", TriangulateActive));
+        faceMenu.Items.Add(MenuItem("法線を反転", FlipActive));
+        objectMenu.Items.Add(faceMenu);
         bar.Items.Add(objectMenu);
 
         var view = new MenuBarItem { Title = "表示" };

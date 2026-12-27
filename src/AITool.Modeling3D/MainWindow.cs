@@ -669,6 +669,39 @@ public sealed partial class MainWindow : Window
             };
             objectPage.Children.Add(button);
         }
+        foreach (var (section, operations) in new[]
+                 {
+                     ("頂点", VertexOperations()),
+                     ("面", FaceOperations()),
+                 })
+        {
+            objectPage.Children.Add(new TextBlock
+            {
+                Text = section,
+                FontSize = 12,
+                Margin = new Thickness(0, 8, 0, 0),
+                Foreground = new SolidColorBrush(Colors.Orange),
+            });
+            foreach (var (label, action, icon) in operations)
+            {
+                var button = new Button
+                {
+                    Content = IconLabel(icon, label),
+                    FontSize = 12,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                };
+                var captured = action;
+                var capturedLabel = label;
+                button.Click += (_, _) =>
+                {
+                    _nextHistoryLabel = "@:" + capturedLabel;
+                    captured();
+                    _nextHistoryLabel = null;
+                };
+                objectPage.Children.Add(button);
+            }
+        }
         _leftPages["オブジェクト"] = objectPage;
         bar.Children.Add(objectPage);
 
@@ -1046,11 +1079,19 @@ public sealed partial class MainWindow : Window
         ("エッジオフセット", (Action)EdgeOffsetActive, Icons.EdgeOffset),
         ("ベベル", (Action)BevelActive, Icons.Bevel),
         ("ナイフ K", (Action)KnifeActive, Icons.Knife),
+    };
+
+    private (string Label, Action Action, string Icon)[] VertexOperations() => new[]
+    {
         ("頂点を接続 J", (Action)ConnectVerticesActive, Icons.Connect),
-        ("細分化", (Action)SubdivideActive, Icons.Subdivide),
-        ("法線反転", (Action)FlipActive, Icons.Flip),
-        ("三角化", (Action)TriangulateActive, Icons.Triangulate),
         ("頂点マージ", (Action)(() => _ = MergeAsync()), Icons.Merge),
+    };
+
+    private (string Label, Action Action, string Icon)[] FaceOperations() => new[]
+    {
+        ("細分化", (Action)SubdivideActive, Icons.Subdivide),
+        ("三角化", (Action)TriangulateActive, Icons.Triangulate),
+        ("法線反転", (Action)FlipActive, Icons.Flip),
     };
 
     private (string Label, Action Action, string Icon)[] ObjectOperations() => new[]
@@ -1133,6 +1174,33 @@ public sealed partial class MainWindow : Window
                 _nextHistoryLabel = null;
             };
             objectFlyout.Items.Add(item);
+        }
+        foreach (var (section, operations) in new[]
+                 {
+                     ("頂点", VertexOperations()),
+                     ("面", FaceOperations()),
+                 })
+        {
+            var sub = new MenuFlyoutSubItem { Text = section, FontSize = 12 };
+            foreach (var (label, action, icon) in operations)
+            {
+                var item = new MenuFlyoutItem
+                {
+                    Text = label,
+                    FontSize = 12,
+                    Icon = MenuIcon(icon),
+                };
+                var captured = action;
+                var capturedLabel = label;
+                item.Click += (_, _) =>
+                {
+                    _nextHistoryLabel = "@:" + capturedLabel;
+                    captured();
+                    _nextHistoryLabel = null;
+                };
+                sub.Items.Add(item);
+            }
+            objectFlyout.Items.Add(sub);
         }
         objectButton.Flyout = objectFlyout;
 
