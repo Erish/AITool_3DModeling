@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     private TextBox _materialNameBox = null!;
     private Guid? _selectedMaterialId;
     private int _selectedSlotIndex;
+    private string _lastFaceSelectionKey = "";
 
     private MaterialDef? SelectedMaterial =>
         _selectedMaterialId is { } id ? _scene.FindMaterial(id) : null;
@@ -179,6 +180,7 @@ public sealed partial class MainWindow
     {
         if (_materialList == null) return;
         _scene.EnsureMaterials();
+        SyncSlotSelectionToFaceSelection(obj);
         if (SelectedMaterial == null && _scene.Materials.Count > 0)
         {
             _selectedMaterialId = obj is { MaterialSlots.Count: > 0 }
@@ -231,6 +233,27 @@ public sealed partial class MainWindow
                     RefreshProperties();
                 }));
         }
+    }
+
+    /// <summary>
+    /// When the face selection changes, select the material slot assigned
+    /// to the selected face(s) in the slot list (and library). Manual slot
+    /// clicks are not overridden until the face selection changes again.
+    /// </summary>
+    private void SyncSlotSelectionToFaceSelection(MeshObject? obj)
+    {
+        var key = obj == null || _mode != ComponentMode.Face ||
+                  _selectedFaces.Count == 0
+            ? ""
+            : $"{obj.Id}:{string.Join(",", _selectedFaces.OrderBy(i => i))}";
+        if (key == _lastFaceSelectionKey) return;
+        _lastFaceSelectionKey = key;
+        if (key.Length == 0 || obj == null) return;
+        var face = _selectedFaces.Min();
+        if (face < 0 || face >= obj.Faces.Count) return;
+        _selectedSlotIndex = obj.FaceSlot(face);
+        if (_selectedSlotIndex < obj.MaterialSlots.Count)
+            _selectedMaterialId = obj.MaterialSlots[_selectedSlotIndex];
     }
 
     private void CreateMaterialFromPanel()
