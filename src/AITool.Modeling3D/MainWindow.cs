@@ -333,6 +333,102 @@ public sealed partial class MainWindow : Window
         return bar;
     }
 
+    // Small filled-shape icons (16x16 path data) for the tool menu and
+    // the mesh-edit menu/panel.
+    private static PathIcon MenuIcon(string pathData) => new()
+    {
+        Data = (Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper
+            .ConvertValue(typeof(Geometry), pathData),
+        Width = 14,
+        Height = 14,
+    };
+
+    private static StackPanel IconLabel(string pathData, string label)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+        };
+        panel.Children.Add(MenuIcon(pathData));
+        panel.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return panel;
+    }
+
+    private static class Icons
+    {
+        // Tools
+        public const string Select =
+            "M3,1 L13,8 L8,9 L10.5,14 L8,15 L5.5,10 L3,13 Z";
+        public const string Move =
+            "M8,0 L10.5,3 L9,3 L9,7 L13,7 L13,5.5 L16,8 L13,10.5 L13,9 " +
+            "L9,9 L9,13 L10.5,13 L8,16 L5.5,13 L7,13 L7,9 L3,9 L3,10.5 " +
+            "L0,8 L3,5.5 L3,7 L7,7 L7,3 L5.5,3 Z";
+        public const string Rotate =
+            "M8,1 A7,7 0 1 1 1,8 L3.2,8 A4.8,4.8 0 1 0 8,3.2 Z " +
+            "M7.5,0 L12,2.5 L7,5 Z";
+        public const string Scale =
+            "M1,15 L1,8 L3,8 L3,13 L8,13 L8,15 Z " +
+            "M15,1 L15,8 L13,8 L13,3 L8,3 L8,1 Z";
+
+        // Mesh edit
+        public const string Extrude =
+            "M3,10 L13,10 L13,15 L3,15 Z " +
+            "M8,0 L12,4.5 L9.5,4.5 L9.5,9 L6.5,9 L6.5,4.5 L4,4.5 Z";
+        public const string Inset =
+            "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
+            "M5.5,5.5 L10.5,5.5 L10.5,10.5 L5.5,10.5 Z";
+        public const string EdgeLoop =
+            "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
+            "M7,1 L9,1 L9,15 L7,15 Z";
+        public const string EdgeOffset =
+            "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
+            "M4.5,1 L6,1 L6,15 L4.5,15 Z M10,1 L11.5,1 L11.5,15 L10,15 Z";
+        public const string Connect =
+            "M4,1 A2.5,2.5 0 1 1 4,6 A2.5,2.5 0 1 1 4,1 Z " +
+            "M12,10 A2.5,2.5 0 1 1 12,15 A2.5,2.5 0 1 1 12,10 Z " +
+            "M5,5 L11,11 L9.8,12.2 L3.8,6.2 Z";
+        public const string Subdivide =
+            "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
+            "M7,1 L9,1 L9,15 L7,15 Z M1,7 L15,7 L15,9 L1,9 Z";
+        public const string Flip =
+            "M8,1 L14,7 L2,7 Z M8,15 L2,9 L14,9 Z";
+        public const string Triangulate =
+            "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
+            "M3,13 L13,3 L14.4,4.4 L4.4,14.4 Z";
+        public const string Merge =
+            "M3,1 A2.2,2.2 0 1 1 3,5.4 A2.2,2.2 0 1 1 3,1 Z " +
+            "M13,1 A2.2,2.2 0 1 1 13,5.4 A2.2,2.2 0 1 1 13,1 Z " +
+            "M8,10.6 A2.7,2.7 0 1 1 8,16 A2.7,2.7 0 1 1 8,10.6 Z " +
+            "M4,6 L7,11 L5.8,11.8 L2.8,6.8 Z M12,6 L9,11 L10.2,11.8 " +
+            "L13.2,6.8 Z";
+        public const string MirrorX =
+            "M6,3 L1,8 L6,13 Z M10,3 L15,8 L10,13 Z " +
+            "M7.4,1 L8.6,1 L8.6,15 L7.4,15 Z";
+        public const string MirrorZ =
+            "M3,6 L8,1 L13,6 Z M3,10 L8,15 L13,10 Z " +
+            "M1,7.4 L15,7.4 L15,8.6 L1,8.6 Z";
+        public const string Separate =
+            "M1,4 L6,4 L6,12 L1,12 Z M10,4 L15,4 L15,12 L10,12 Z " +
+            "M0,1 L3,0 L3,3 Z M16,1 L13,0 L13,3 Z";
+        public const string Combine =
+            "F0 M1,5 L10,5 L10,14 L1,14 Z M3,7 L3,12 L8,12 L8,7 Z " +
+            "M6,2 L15,2 L15,11 L6,11 Z";
+        public const string CenterOrigin =
+            "F0 M8,2 A6,6 0 1 1 8,14 A6,6 0 1 1 8,2 Z " +
+            "M8,4 A4,4 0 1 0 8,12 A4,4 0 1 0 8,4 Z " +
+            "M7.3,0 L8.7,0 L8.7,16 L7.3,16 Z M0,7.3 L16,7.3 L16,8.7 " +
+            "L0,8.7 Z";
+        public const string Duplicate =
+            "F0 M5,1 L15,1 L15,11 L5,11 Z M7,3 L7,9 L13,9 L13,3 Z " +
+            "M1,5 L11,5 L11,15 L1,15 Z";
+    }
+
     // Tool menu (select/move/rotate/scale) in the top options bar,
     // left of the component-mode controls.
     private StackPanel BuildToolButtons()
@@ -350,15 +446,19 @@ public sealed partial class MainWindow : Window
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        foreach (var (tool, label) in new[]
+        foreach (var (tool, label, icon) in new[]
                  {
-                     (Tool.Select, "選択 Q"),
-                     (Tool.Move, "移動 W"),
-                     (Tool.Rotate, "回転 E"),
-                     (Tool.Scale, "スケール R"),
+                     (Tool.Select, "選択 Q", Icons.Select),
+                     (Tool.Move, "移動 W", Icons.Move),
+                     (Tool.Rotate, "回転 E", Icons.Rotate),
+                     (Tool.Scale, "スケール R", Icons.Scale),
                  })
         {
-            var button = new ToggleButton { Content = label, FontSize = 12 };
+            var button = new ToggleButton
+            {
+                Content = IconLabel(icon, label),
+                FontSize = 12,
+            };
             var captured = tool;
             button.Click += (_, _) => SelectTool(captured);
             _toolButtons[tool] = button;
@@ -374,14 +474,14 @@ public sealed partial class MainWindow : Window
         {
             Spacing = 4,
             Padding = new Thickness(6),
-            Width = 124,
+            Width = 140,
         };
         bar.Children.Add(new TextBlock { Text = "メッシュ編集", FontSize = 12 });
-        foreach (var (label, action) in MeshEditOperations())
+        foreach (var (label, action, icon) in MeshEditOperations())
         {
             var button = new Button
             {
-                Content = label,
+                Content = IconLabel(icon, label),
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
@@ -613,23 +713,23 @@ public sealed partial class MainWindow : Window
             button.IsChecked = axis == _axisConstraint;
     }
 
-    private (string Label, Action Action)[] MeshEditOperations() => new[]
+    private (string Label, Action Action, string Icon)[] MeshEditOperations() => new[]
     {
-        ("押し出し", (Action)StartExtrude),
-        ("インセット", (Action)(() => _ = InsetAsync())),
-        ("エッジループ", (Action)EdgeLoopActive),
-        ("エッジオフセット", (Action)EdgeOffsetActive),
-        ("頂点を接続 J", (Action)ConnectVerticesActive),
-        ("細分化", (Action)SubdivideActive),
-        ("法線反転", (Action)FlipActive),
-        ("三角化", (Action)TriangulateActive),
-        ("頂点マージ", (Action)(() => _ = MergeAsync())),
-        ("ミラー X", (Action)(() => MirrorActive(Axis.X))),
-        ("ミラー Z", (Action)(() => MirrorActive(Axis.Z))),
-        ("分離", (Action)SeparateSelectedFaces),
-        ("結合", (Action)CombineSelected),
-        ("原点を中心へ", (Action)CenterOriginActive),
-        ("複製 Ctrl+D", (Action)DuplicateSelected),
+        ("押し出し", (Action)StartExtrude, Icons.Extrude),
+        ("インセット", (Action)(() => _ = InsetAsync()), Icons.Inset),
+        ("エッジループ", (Action)EdgeLoopActive, Icons.EdgeLoop),
+        ("エッジオフセット", (Action)EdgeOffsetActive, Icons.EdgeOffset),
+        ("頂点を接続 J", (Action)ConnectVerticesActive, Icons.Connect),
+        ("細分化", (Action)SubdivideActive, Icons.Subdivide),
+        ("法線反転", (Action)FlipActive, Icons.Flip),
+        ("三角化", (Action)TriangulateActive, Icons.Triangulate),
+        ("頂点マージ", (Action)(() => _ = MergeAsync()), Icons.Merge),
+        ("ミラー X", (Action)(() => MirrorActive(Axis.X)), Icons.MirrorX),
+        ("ミラー Z", (Action)(() => MirrorActive(Axis.Z)), Icons.MirrorZ),
+        ("分離", (Action)SeparateSelectedFaces, Icons.Separate),
+        ("結合", (Action)CombineSelected, Icons.Combine),
+        ("原点を中心へ", (Action)CenterOriginActive, Icons.CenterOrigin),
+        ("複製 Ctrl+D", (Action)DuplicateSelected, Icons.Duplicate),
     };
 
     // Creation and mesh-edit menus at the top of the viewport; both open
@@ -664,9 +764,14 @@ public sealed partial class MainWindow : Window
 
         var meshButton = MenuButton("メッシュ編集");
         var meshFlyout = new MenuFlyout();
-        foreach (var (label, action) in MeshEditOperations())
+        foreach (var (label, action, icon) in MeshEditOperations())
         {
-            var item = new MenuFlyoutItem { Text = label, FontSize = 12 };
+            var item = new MenuFlyoutItem
+            {
+                Text = label,
+                FontSize = 12,
+                Icon = MenuIcon(icon),
+            };
             var captured = action;
             item.Click += (_, _) => captured();
             meshFlyout.Items.Add(item);
