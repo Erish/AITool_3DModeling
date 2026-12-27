@@ -409,6 +409,35 @@ public sealed partial class MainWindow
     /// widens the offset of the two new loops; releasing confirms. A plain
     /// click uses the default amount. Esc cancels.
     /// </summary>
+    private void BevelActive()
+    {
+        if (ActiveLocked()) return;
+        if (ActiveObject is not { } obj)
+        {
+            _ = ShowMessageAsync("オブジェクトが選択されていません。");
+            return;
+        }
+        if (_mode != ComponentMode.Edge) SetComponentMode(ComponentMode.Edge);
+        if (_selectedEdges.Count == 0)
+        {
+            UpdateStatus("ベベル: エッジを選択してください。");
+            return;
+        }
+        var edges = _selectedEdges.ToList();
+        var created = new List<(int A, int B)>();
+        Execute(() =>
+        {
+            created = MeshOps.BevelEdges(obj, edges, _bevelWidth,
+                _bevelSegments, _bevelProfile);
+            _selectedEdges.Clear();
+            foreach (var e in created) _selectedEdges.Add(e);
+        });
+        UpdateStatus(created.Count > 0
+            ? $"ベベルを作成しました（幅 {_bevelWidth:0.###}m、" +
+              $"{_bevelSegments}セグメント、プロファイル {_bevelProfile:0.##}）。"
+            : "ベベルを作成できませんでした。");
+    }
+
     private void EdgeOffsetActive()
     {
         if (ActiveLocked()) return;

@@ -522,6 +522,423 @@ public static class MeshOps
     }
 
     /// <summary>
+    /// Bevels selected edges: offset cuts on both sides, the strip
+    /// next to each edge is replaced by <paramref name="segments"/>
+    /// rows across the corner. <paramref name="width"/> is in local
+    /// units; <paramref name="profile"/> 0 = flat chamfer,
+    /// 1 = round arc. Returns the new bevel edges.
+    /// </summary>
+    public static List<(int A, int B)> BevelEdges(MeshObject mesh,
+        IReadOnlyCollection<(int A, int B)> edges, float width = 0.05f,
+        int segments = 2, float profile = 0.5f)
+    {
+        // One edge at a time: each bevel re-derives its strips from
+        // the current geometry, so adjacent/ring selections work.
+        var created = new List<(int A, int B)>();
+        foreach (var edge in edges)
+            created.AddRange(BevelSingleEdge(mesh, edge, width,
+                segments, profile));
+        return created.Distinct().ToList();
+    }
+
+    private static List<(int A, int B)> BevelSingleEdge(MeshObject mesh,
+        (int A, int B) singleEdge, float width, int segments,
+        float profile)
+    {
+        var edges = new[] { singleEdge };
+        var selected = edges.Select(e => NormalizeEdge(e.A, e.B))
+            .ToHashSet();
+        segments = Math.Clamp(segments, 1, 16);
+        profile = Math.Clamp(profile, 0f, 1f);
+        if (selected.Count == 0) return new List<(int, int)>();
+
+        // Width -> offset fraction from adjacent face widths.
+        var fractions = new List<float>();
+        foreach (var face in mesh.Faces)
+        {
+            var n = face.Length;
+            for (var i = 0; i < n; i++)
+            {
+                if (!selected.Contains(NormalizeEdge(face[i],
+                        face[(i + 1) % n])))
+                    continue;
+                var v0 = mesh.Vertices[face[i]];
+                var v1 = mesh.Vertices[face[(i + 1) % n]];
+                var prev = mesh.Vertices[face[(i - 1 + n) % n]];
+                var next = mesh.Vertices[face[(i + 2) % n]];
+                var faceWidth = ((prev - v0).Length() +
+                                 (next - v1).Length()) / 2f;
+                if (faceWidth > 1e-6f) fractions.Add(width / faceWidth);
+            }
+        }
+        if (fractions.Count == 0) return new List<(int, int)>();
+        var t = Math.Clamp(fractions.Average(), 0.01f, 0.49f);
+
+        OffsetEdges(mesh, selected, t);
+
+        var created = new List<(int A, int B)>();
+        var jobs = new List<( (int A, int B) Edge, List<int[]> Strips,
+            List<List<int>> Chains, List<float> Merged,
+            List<List<int>> ChainPoints )>();
+        foreach (var edge in selected)
+        {
+            var a0 = mesh.Vertices[edge.A];
+            var a1 = mesh.Vertices[edge.B];
+            var axis = a1 - a0;
+            float ParamOf(Vector3 v) => axis.LengthSquared() < 1e-12f
+                ? 0
+                : Vector3.Dot(v - a0, axis) / axis.LengthSquared();
+            bool OnSegment(int v)
+            {
+                var p = mesh.Vertices[v];
+                var param = ParamOf(p);
+                if (param < -1e-4f || param > 1.0001f) return false;
+                return (p - (a0 + axis * Math.Clamp(param, 0f, 1f)))
+                    .Length() < 1e-4f;
+            }
+            // Strip faces: a boundary edge lying on the selected edge
+            // and centroid within the bevel width of it. (Adjacent
+            // selected edges split the edge, so strip pieces may only
+            // contain part of it.)
+            var strips = mesh.Faces.Where(f =>
+            {
+                var hasSegmentEdge = false;
+                for (var i = 0; i < f.Length; i++)
+                    if (OnSegment(f[i]) &&
+                        OnSegment(f[(i + 1) % f.Length]) &&
+                        f[i] != f[(i + 1) % f.Length])
+                        hasSegmentEdge = true;
+                if (!hasSegmentEdge) return false;
+                var centroid = f.Aggregate(Vector3.Zero,
+                    (sum, v) => sum + mesh.Vertices[v]) / f.Length;
+                var param = Math.Clamp(ParamOf(centroid), 0f, 1f);
+                return (centroid - (a0 + axis * param)).Length() <
+                       width * 1.6f + 1e-4f;
+            }).ToList();
+            if (strips.Count == 0) continue;
+
+            // Group strip pieces by side of the edge; merge each
+            // side's offset points into one chain ordered along it.
+            var sideChains = new List<List<int>>();
+            var sideDirs = new List<Vector3>();
+            foreach (var strip in strips)
+            {
+                var centroid = strip.Aggregate(Vector3.Zero,
+                    (sum, v) => sum + mesh.Vertices[v]) / strip.Length;
+                var dir = centroid - (a0 + axis *
+                    Math.Clamp(ParamOf(centroid), 0f, 1f));
+                var side = sideDirs.FindIndex(d =>
+                    Vector3.Dot(d, dir) > 0);
+                if (side < 0)
+                {
+                    sideDirs.Add(dir);
+                    sideChains.Add(new List<int>());
+                    side = sideChains.Count - 1;
+                }
+                foreach (var v in strip)
+                    if (!OnSegment(v) &&
+                        !sideChains[side].Contains(v))
+                        sideChains[side].Add(v);
+            }
+            if (sideChains.Count != 2) continue;
+            var chains = sideChains.Select(chain => chain
+                .OrderBy(v => ParamOf(mesh.Vertices[v])).ToList())
+                .ToList();
+
+            float Param(int v) => ParamOf(mesh.Vertices[v]);
+            var parameters = chains.SelectMany(c => c.Select(Param))
+                .Select(p => Math.Clamp(p, 0f, 1f))
+                .OrderBy(p => p).ToList();
+            var merged = new List<float>();
+            foreach (var p in parameters)
+                if (merged.Count == 0 || p - merged[^1] > 1e-4f)
+                    merged.Add(p);
+            if (merged.Count < 2) continue;
+            var chainPoints = chains
+                .Select(c => ResampleChain(mesh, c, merged, Param))
+                .ToList();
+            jobs.Add((edge, strips, chains, merged, chainPoints));
+        }
+        foreach (var job in jobs)
+            foreach (var strip in job.Strips) mesh.Faces.Remove(strip);
+        foreach (var (edge, _, _, merged, chainPoints) in jobs)
+        {
+            var a0 = mesh.Vertices[edge.A];
+            var a1 = mesh.Vertices[edge.B];
+            var axis = a1 - a0;
+            var rows = new List<List<int>>();
+            rows.Add(chainPoints[0]);
+            for (var sIdx = 1; sIdx < segments; sIdx++)
+            {
+                var s = (float)sIdx / segments;
+                var row = new List<int>();
+                for (var i = 0; i < merged.Count; i++)
+                {
+                    var pa = mesh.Vertices[chainPoints[0][i]];
+                    var pb = mesh.Vertices[chainPoints[1][i]];
+                    var center = a0 + axis * merged[i];
+                    var flat = pa + (pb - pa) * s;
+                    var ra = pa - center;
+                    var rb = pb - center;
+                    var dir = ra + (rb - ra) * s;
+                    var round = dir.LengthSquared() < 1e-12f ? flat
+                        : center + Vector3.Normalize(dir) *
+                          (ra.Length() + (rb.Length() - ra.Length()) * s);
+                    var index = mesh.Vertices.Count;
+                    mesh.Vertices.Add(flat + (round - flat) * profile);
+                    if (mesh.Uvs.Count > Math.Max(chainPoints[0][i],
+                            chainPoints[1][i]))
+                        mesh.Uvs.Add(mesh.Uvs[chainPoints[0][i]] +
+                            (mesh.Uvs[chainPoints[1][i]] -
+                             mesh.Uvs[chainPoints[0][i]]) * s);
+                    row.Add(index);
+                }
+                rows.Add(row);
+            }
+            rows.Add(chainPoints[1]);
+
+            for (var r = 0; r < rows.Count - 1; r++)
+            {
+                for (var i = 0; i < merged.Count - 1; i++)
+                {
+                    var quad = new[]
+                    {
+                        rows[r][i], rows[r][i + 1],
+                        rows[r + 1][i + 1], rows[r + 1][i],
+                    };
+                    var mid = quad.Aggregate(Vector3.Zero,
+                        (sum, v) => sum + mesh.Vertices[v]) / 4f;
+                    var edgeMid = a0 + axis *
+                        ((merged[i] + merged[i + 1]) / 2f);
+                    var normal = Vector3.Cross(
+                        mesh.Vertices[quad[1]] - mesh.Vertices[quad[0]],
+                        mesh.Vertices[quad[3]] - mesh.Vertices[quad[0]]);
+                    if (Vector3.Dot(normal, mid - edgeMid) < 0)
+                        Array.Reverse(quad);
+                    mesh.Faces.Add(quad);
+                    for (var k = 0; k < 4; k++)
+                        created.Add(NormalizeEdge(quad[k],
+                            quad[(k + 1) % 4]));
+                }
+            }
+
+            // End caps to the original endpoints (generic boundary
+            // fill below handles shared-vertex cases).
+            foreach (var (endVertex, column) in new[]
+                     { (edge.A, 0), (edge.B, merged.Count - 1) })
+            {
+                if (selected.Count(e => e.A == endVertex ||
+                                        e.B == endVertex) != 1)
+                    continue;
+                var cap = rows.Select(row => row[column])
+                    .Append(endVertex).ToList();
+                if (cap.Distinct().Count() < 3) continue;
+                var centroid = cap.Aggregate(Vector3.Zero,
+                    (sum, v) => sum + mesh.Vertices[v]) / cap.Count;
+                var outward = centroid - (a0 + axis *
+                    (endVertex == edge.A ? 0f : 1f));
+                for (var i = 1; i < cap.Count - 1; i++)
+                {
+                    var tri = new[] { cap[0], cap[i], cap[i + 1] };
+                    var normal = Vector3.Cross(
+                        mesh.Vertices[tri[1]] - mesh.Vertices[tri[0]],
+                        mesh.Vertices[tri[2]] - mesh.Vertices[tri[0]]);
+                    if (Vector3.Dot(normal, outward) < 0)
+                        Array.Reverse(tri);
+                    mesh.Faces.Add(tri);
+                }
+            }
+        }
+
+        FillBoundaryLoops(mesh);
+        return created.Distinct().ToList();
+    }
+
+    /// <summary>
+    /// Boundary path of a strip face opposite the selected edge,
+    /// ordered from the edge.A side to the edge.B side.
+    /// </summary>
+    private static List<int> OffsetChain(int[] face, (int A, int B) edge)
+    {
+        var n = face.Length;
+        var start = -1;
+        for (var i = 0; i < n; i++)
+            if (NormalizeEdge(face[i], face[(i + 1) % n]) == edge)
+                start = i;
+        if (start < 0) return new List<int>();
+        // Face order: ... prev, X, Y, next ... where {X,Y} = edge.
+        // Chain runs from the vertex after Y around to before X.
+        var chain = new List<int>();
+        for (var i = 2; i < n; i++)
+            chain.Add(face[(start + i) % n]);
+        if (face[start] != edge.A) chain.Reverse();
+        return chain;
+    }
+
+    private static List<int> ResampleChain(MeshObject mesh,
+        List<int> chain, List<float> parameters, Func<int, float> param)
+    {
+        var result = new List<int>();
+        foreach (var p in parameters)
+        {
+            var exact = chain.FirstOrDefault(v =>
+                Math.Abs(param(v) - p) < 1e-4f, -1);
+            if (exact >= 0)
+            {
+                result.Add(exact);
+                continue;
+            }
+            var placed = -1;
+            for (var i = 0; i < chain.Count - 1; i++)
+            {
+                var pa = param(chain[i]);
+                var pb = param(chain[i + 1]);
+                if (p < Math.Min(pa, pb) || p > Math.Max(pa, pb))
+                    continue;
+                var s = Math.Abs(pb - pa) < 1e-9f ? 0
+                    : (p - pa) / (pb - pa);
+                placed = mesh.Vertices.Count;
+                mesh.Vertices.Add(mesh.Vertices[chain[i]] +
+                    (mesh.Vertices[chain[i + 1]] -
+                     mesh.Vertices[chain[i]]) * s);
+                if (mesh.Uvs.Count > Math.Max(chain[i], chain[i + 1]))
+                    mesh.Uvs.Add(mesh.Uvs[chain[i]] +
+                        (mesh.Uvs[chain[i + 1]] - mesh.Uvs[chain[i]]) * s);
+                InsertIntoFaces(mesh, chain[i], chain[i + 1], placed);
+                break;
+            }
+            result.Add(placed >= 0 ? placed : chain[^1]);
+        }
+        return result;
+    }
+
+    private static void InsertIntoFaces(MeshObject mesh, int a, int b,
+        int point)
+    {
+        var edge = NormalizeEdge(a, b);
+        for (var fi = 0; fi < mesh.Faces.Count; fi++)
+        {
+            var face = mesh.Faces[fi].ToList();
+            if (face.Contains(point)) continue;
+            for (var i = 0; i < face.Count; i++)
+            {
+                var j = (i + 1) % face.Count;
+                if (NormalizeEdge(face[i], face[j]) != edge) continue;
+                face.Insert(i + 1, point);
+                mesh.Faces[fi] = face.ToArray();
+                break;
+            }
+        }
+    }
+
+    private static int NextBoundaryVertex(MeshObject mesh, int previous,
+        int current, List<int> candidates)
+    {
+        // Vertex normal from incident faces; pick the outgoing edge
+        // just clockwise from the reverse incoming direction.
+        var normal = Vector3.Zero;
+        foreach (var face in mesh.Faces)
+        {
+            if (!face.Contains(current)) continue;
+            for (var i = 0; i < face.Length; i++)
+                normal += Vector3.Cross(mesh.Vertices[face[i]],
+                    mesh.Vertices[face[(i + 1) % face.Length]]);
+        }
+        if (normal.LengthSquared() < 1e-12f) return candidates[0];
+        normal = Vector3.Normalize(normal);
+        var reference = Math.Abs(normal.Y) < 0.9f
+            ? Vector3.UnitY : Vector3.UnitX;
+        var axisU = Vector3.Normalize(Vector3.Cross(normal, reference));
+        var axisV = Vector3.Cross(normal, axisU);
+        double Angle(int v)
+        {
+            var d = mesh.Vertices[v] - mesh.Vertices[current];
+            return Math.Atan2(Vector3.Dot(d, axisV),
+                Vector3.Dot(d, axisU));
+        }
+        var back = Angle(previous);
+        return candidates
+            .OrderBy(v =>
+            {
+                var delta = back - Angle(v);
+                while (delta <= 0) delta += Math.PI * 2;
+                return delta;
+            })
+            .First();
+    }
+
+    /// <summary>Fills remaining boundary loops (bevel end caps).</summary>
+    private static void FillBoundaryLoops(MeshObject mesh)
+    {
+        var counts = new Dictionary<(int, int), int>();
+        foreach (var face in mesh.Faces)
+            for (var i = 0; i < face.Length; i++)
+            {
+                var e = NormalizeEdge(face[i],
+                    face[(i + 1) % face.Length]);
+                counts[e] = counts.GetValueOrDefault(e) + 1;
+            }
+        var boundary = new Dictionary<int, List<int>>();
+        foreach (var face in mesh.Faces)
+            for (var i = 0; i < face.Length; i++)
+            {
+                var a = face[i];
+                var b = face[(i + 1) % face.Length];
+                if (counts[NormalizeEdge(a, b)] != 1) continue;
+                if (!boundary.TryGetValue(a, out var list))
+                    boundary[a] = list = new List<int>();
+                list.Add(b);
+            }
+        var used = new HashSet<(int, int)>();
+        foreach (var (start, nexts) in boundary.ToList())
+        {
+            foreach (var next in nexts)
+            {
+                if (!used.Add((start, next))) continue;
+                var loop = new List<int> { start };
+                var previous = start;
+                var current = next;
+                var guard = 0;
+                while (current != start && guard++ < 10000)
+                {
+                    loop.Add(current);
+                    if (!boundary.TryGetValue(current, out var outs))
+                        break;
+                    var candidates = outs
+                        .Where(o => !used.Contains((current, o)))
+                        .ToList();
+                    if (candidates.Count == 0) break;
+                    var following = candidates.Count == 1
+                        ? candidates[0]
+                        : NextBoundaryVertex(mesh, previous, current,
+                            candidates);
+                    used.Add((current, following));
+                    previous = current;
+                    current = following;
+                }
+                if (current != start || loop.Count < 3) continue;
+                loop.Reverse();
+                if (loop.Count == 3)
+                {
+                    mesh.Faces.Add(loop.ToArray());
+                }
+                else
+                {
+                    var center = mesh.Vertices.Count;
+                    mesh.Vertices.Add(loop.Aggregate(Vector3.Zero,
+                        (sum, v) => sum + mesh.Vertices[v]) / loop.Count);
+                    if (mesh.Uvs.Count > 0) mesh.Uvs.Add(mesh.Uvs[loop[0]]);
+                    for (var i = 0; i < loop.Count; i++)
+                        mesh.Faces.Add(new[]
+                        {
+                            loop[i], loop[(i + 1) % loop.Count], center,
+                        });
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Connects selected vertices with new edges: any face containing two
     /// selected vertices that are not already joined by an edge of that
     /// face is split along the line between them, repeatedly, until no

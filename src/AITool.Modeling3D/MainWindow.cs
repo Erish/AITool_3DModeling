@@ -62,6 +62,9 @@ public sealed partial class MainWindow : Window
     private Axis _axisConstraint = Axis.None;
     private bool _snapEnabled;
     private float _snapMove = 0.25f;
+    private float _bevelWidth = 0.05f;
+    private int _bevelSegments = 2;
+    private float _bevelProfile = 0.5f;
     private float _snapRotate = 15f;
     private float _snapScale = 0.1f;
     private bool _pivotWorldOrigin;
@@ -439,6 +442,9 @@ public sealed partial class MainWindow : Window
         public const string EdgeLoop =
             "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
             "M7,1 L9,1 L9,15 L7,15 Z";
+        public const string Bevel =
+            "F0 M2,14 L2,6 L6,2 L14,2 L14,14 Z " +
+            "M5,14 L5,8 L8,5 L14,5 L14,8 L9.5,8 L8,9.5 L8,14 Z";
         public const string EdgeOffset =
             "F0 M1,1 L15,1 L15,15 L1,15 Z M3,3 L3,13 L13,13 L13,3 Z " +
             "M4.5,1 L6,1 L6,15 L4.5,15 Z M10,1 L11.5,1 L11.5,15 L10,15 Z";
@@ -709,6 +715,69 @@ public sealed partial class MainWindow : Window
         };
         panel.Children.Add(gizmoSlider);
 
+        panel.Children.Add(new TextBlock
+        {
+            Text = "ベベル",
+            FontSize = 12,
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        panel.Children.Add(SnapRow("幅 (m)", _bevelWidth,
+            v => _bevelWidth = Math.Clamp(v, 0.001f, 10f)));
+        var segmentRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+        };
+        segmentRow.Children.Add(new TextBlock
+        {
+            Text = "セグメント",
+            FontSize = 12,
+            Width = 62,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var segmentBox = new NumberBox
+        {
+            Value = _bevelSegments,
+            Minimum = 1,
+            Maximum = 16,
+            FontSize = 12,
+            Width = 72,
+            MinWidth = 0,
+            SpinButtonPlacementMode =
+                NumberBoxSpinButtonPlacementMode.Compact,
+        };
+        segmentBox.ValueChanged += (_, e) =>
+        {
+            if (!double.IsNaN(e.NewValue))
+                _bevelSegments = Math.Clamp(
+                    (int)Math.Round(e.NewValue), 1, 16);
+        };
+        segmentRow.Children.Add(segmentBox);
+        panel.Children.Add(segmentRow);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "プロファイル (0=平面, 1=円弧)",
+            FontSize = 11,
+        });
+        var profileSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 1,
+            StepFrequency = 0.05,
+            Value = _bevelProfile,
+        };
+        profileSlider.ValueChanged += (_, e) =>
+            _bevelProfile = (float)e.NewValue;
+        panel.Children.Add(profileSlider);
+        var bevelButton = new Button
+        {
+            Content = "選択エッジにベベル",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        bevelButton.Click += (_, _) => BevelActive();
+        panel.Children.Add(bevelButton);
+
         return new Border
         {
             Background = new SolidColorBrush(
@@ -779,6 +848,7 @@ public sealed partial class MainWindow : Window
         ("インセット", (Action)(() => _ = InsetAsync()), Icons.Inset),
         ("エッジループ", (Action)EdgeLoopActive, Icons.EdgeLoop),
         ("エッジオフセット", (Action)EdgeOffsetActive, Icons.EdgeOffset),
+        ("ベベル", (Action)BevelActive, Icons.Bevel),
         ("頂点を接続 J", (Action)ConnectVerticesActive, Icons.Connect),
         ("細分化", (Action)SubdivideActive, Icons.Subdivide),
         ("法線反転", (Action)FlipActive, Icons.Flip),
