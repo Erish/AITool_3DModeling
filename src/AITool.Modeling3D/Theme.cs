@@ -74,15 +74,15 @@ internal static class FluentTheme
                : Color.FromArgb(35, 0, 0, 0), isDark);
 
     /// <summary>
-    /// In-app acrylic for the floating viewport panels. WinUI 3's
-    /// AcrylicBrush only samples the host backdrop, so in-app acrylic
-    /// comes from the AcrylicInAppFillColorDefaultBrush theme
-    /// resource (resolved through the theme dictionaries above).
+    /// Translucent background for the floating viewport panels, so
+    /// the 3D view shows through. In-app acrylic does not sample
+    /// the SwapChainPanel surface behind the panels, so a
+    /// semi-transparent tint is used instead (alpha ~60%).
     /// </summary>
-    public static Brush OverlayBackground(bool isDark) => ResourceBrush(
-        "AcrylicInAppFillColorDefaultBrush",
-        isDark ? Color.FromArgb(215, 45, 45, 48)
-               : Color.FromArgb(215, 249, 249, 249), isDark);
+    public static Brush OverlayBackground(bool isDark) =>
+        new SolidColorBrush(isDark
+            ? Color.FromArgb(150, 45, 45, 48)
+            : Color.FromArgb(165, 249, 249, 249));
 
     public static Brush PrimaryText(bool isDark) => ResourceBrush(
         "TextFillColorPrimaryBrush",
