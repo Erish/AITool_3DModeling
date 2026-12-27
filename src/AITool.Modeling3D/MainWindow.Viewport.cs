@@ -384,6 +384,7 @@ public sealed partial class MainWindow
 
     private bool _renderQueued;
     private bool _gpuErrorReported;
+    private bool _gpuInfoReported;
 
     private void RenderViewport()
     {
@@ -406,6 +407,13 @@ public sealed partial class MainWindow
                 UpdateStatus($"GPU初期化に失敗しました: {_gpu.InitializationError}");
             }
             return;
+        }
+        if (!_gpuInfoReported)
+        {
+            _gpuInfoReported = true;
+            UpdateStatus(_gpu.IsSoftwareRenderer
+                ? $"警告: {_gpu.DeviceInfo} で描画しています（GPUが使われていません）"
+                : $"描画デバイス: {_gpu.DeviceInfo}");
         }
         foreach (var pane in _panes.Values)
         {

@@ -119,6 +119,17 @@ internal sealed class GpuRenderer : IDisposable
     public bool IsAvailable => _initialized;
     public string? InitializationError { get; private set; }
 
+    /// <summary>Name of the DXGI adapter actually rendering (diagnostics).</summary>
+    public string AdapterName { get; private set; } = "(未初期化)";
+
+    /// <summary>True when rendering fell back to the WARP software driver
+    /// (CPU rasterization instead of the GPU).</summary>
+    public bool IsSoftwareRenderer { get; private set; }
+
+    public string DeviceInfo => IsSoftwareRenderer
+        ? $"ソフトウェア描画 (WARP): {AdapterName}"
+        : $"GPU: {AdapterName}";
+
     public bool Initialize()
     {
         if (_initialized) return true;
@@ -131,16 +142,61 @@ internal sealed class GpuRenderer : IDisposable
                 FeatureLevel.Level_10_1,
                 FeatureLevel.Level_10_0,
             };
-            var result = D3D11.D3D11CreateDevice(
-                null,
-                DriverType.Hardware,
-                DeviceCreationFlags.BgraSupport,
-                featureLevels,
-                out _device,
-                out _context);
+            // Pick the hardware adapter with the most dedicated VRAM
+            // explicitly, so a dual-GPU machine does not silently render
+            // on the integrated GPU (or worse, WARP).
+            IDXGIAdapter1? bestAdapter = null;
+            var bestMemory = -1L;
+            using (var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>())
+            {
+                for (uint i = 0;
+                     factory.EnumAdapters1(i, out var adapter).Success;
+                     i++)
+                {
+                    var description = adapter.Description1;
+                    var software = description.Flags.HasFlag(AdapterFlags.Software);
+                    var memory = (long)description.DedicatedVideoMemory;
+                    if (!software && memory > bestMemory)
+                    {
+                        bestAdapter?.Dispose();
+                        bestAdapter = adapter;
+                        bestMemory = memory;
+                        AdapterName = description.Description;
+                    }
+                    else
+                    {
+                        adapter.Dispose();
+                    }
+                }
+            }
+
+            SharpGen.Runtime.Result result;
+            if (bestAdapter != null)
+            {
+                result = D3D11.D3D11CreateDevice(
+                    bestAdapter,
+                    DriverType.Unknown,
+                    DeviceCreationFlags.BgraSupport,
+                    featureLevels,
+                    out _device,
+                    out _context);
+                bestAdapter.Dispose();
+            }
+            else
+            {
+                result = D3D11.D3D11CreateDevice(
+                    null,
+                    DriverType.Hardware,
+                    DeviceCreationFlags.BgraSupport,
+                    featureLevels,
+                    out _device,
+                    out _context);
+            }
             if (result.Failure)
             {
-                // Fall back to the software WARP driver (still the D3D pipeline).
+                // Fall back to the software WARP driver (CPU rasterization).
+                // This is surfaced via IsSoftwareRenderer / DeviceInfo
+                // instead of failing silently.
                 result = D3D11.D3D11CreateDevice(
                     null,
                     DriverType.Warp,
@@ -149,6 +205,17 @@ internal sealed class GpuRenderer : IDisposable
                     out _device,
                     out _context);
                 result.CheckError();
+                IsSoftwareRenderer = true;
+            }
+
+            // Report the adapter the device actually landed on.
+            using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
+            using (var adapter = dxgiDevice.GetAdapter())
+            {
+                var description = adapter.Description;
+                AdapterName = description.Description;
+                if (description.VendorId == 0x1414) // Microsoft WARP
+                    IsSoftwareRenderer = true;
             }
 
             var vertexShaderByteCode = Compiler.Compile(

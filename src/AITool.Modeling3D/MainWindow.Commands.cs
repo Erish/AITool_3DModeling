@@ -880,7 +880,14 @@ public sealed partial class MainWindow
                 "向きがそのまま保たれます。\n" +
                 "読み込みはバイナリ/ASCII 両対応 (メッシュ・UV・マテリアル・変換。" +
                 "スキニング/アニメーションは対象外)。\n" +
-                "作業中データは .ai3d プロジェクト形式で保存できます。",
+                "作業中データは .ai3d プロジェクト形式で保存できます。\n\n" +
+                "■ 描画デバイス\n" +
+                (_gpu.IsAvailable
+                    ? _gpu.DeviceInfo
+                    : "未初期化" +
+                      (_gpu.InitializationError is { } error
+                          ? $" ({error})"
+                          : "")),
         };
         var dialog = new ContentDialog
         {
