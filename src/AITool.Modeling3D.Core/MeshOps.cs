@@ -567,7 +567,62 @@ public static class MeshOps
             return result.ToList();
         }
 
-        var allEdges = AllEdges(mesh);
+        // Coordinate-plane loop: look at the edge's start and end
+        // vertices; an axis (x/y/z) whose values are very close
+        // defines the loop plane, and connected edges whose both
+        // endpoints lie in that plane form the loop.
+        var a = mesh.Vertices[edge.A];
+        var b = mesh.Vertices[edge.B];
+        float Component(Vector3 v, int axis) =>
+            axis == 0 ? v.X : axis == 1 ? v.Y : v.Z;
+        var length = (b - a).Length();
+        var tolerance = MathF.Max(1e-4f, length * 0.01f);
+        var sharedAxes = Enumerable.Range(0, 3)
+            .Where(axis => MathF.Abs(Component(a, axis) -
+                                     Component(b, axis)) <= tolerance)
+            .ToList();
+        if (sharedAxes.Count > 0)
+        {
+            // When two axes are shared (axis-aligned edge), prefer
+            // the axis with the larger mesh extent: it separates
+            // this loop from the rest of the mesh (e.g. a grid row
+            // instead of the whole flat plane).
+            var axis = sharedAxes
+                .OrderByDescending(candidate =>
+                    mesh.Vertices.Max(v => Component(v, candidate)) -
+                    mesh.Vertices.Min(v => Component(v, candidate)))
+                .First();
+            var planeValue = (Component(a, axis) +
+                              Component(b, axis)) / 2f;
+            bool InPlane(int vertex) =>
+                MathF.Abs(Component(mesh.Vertices[vertex], axis) -
+                          planeValue) <= tolerance;
+            var allEdges = AllEdges(mesh);
+            var queue = new Queue<(int A, int B)>();
+            queue.Enqueue(edge);
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                foreach (var candidate in allEdges)
+                {
+                    if (result.Contains(candidate)) continue;
+                    if (candidate.A != current.A &&
+                        candidate.A != current.B &&
+                        candidate.B != current.A &&
+                        candidate.B != current.B)
+                        continue;
+                    if (!InPlane(candidate.A) || !InPlane(candidate.B))
+                        continue;
+                    result.Add(candidate);
+                    queue.Enqueue(candidate);
+                }
+            }
+            return result.ToList();
+        }
+
+        // No shared axis (diagonal edge): straightest continuation
+        // through shared faces.
+        var edges = AllEdges(mesh);
         foreach (var startVertex in new[] { edge.A, edge.B })
         {
             var current = edge;
@@ -580,12 +635,11 @@ public static class MeshOps
                 direction = Vector3.Normalize(direction);
                 (int A, int B)? best = null;
                 var bestDot = -2f;
-                foreach (var candidate in allEdges)
+                foreach (var candidate in edges)
                 {
                     if (candidate == current) continue;
                     if (candidate.A != vertex && candidate.B != vertex)
                         continue;
-                    // Must share a face with the current edge.
                     var sharesFace = mesh.Faces.Any(face =>
                         face.Contains(current.A) && face.Contains(current.B) &&
                         face.Contains(candidate.A) &&
