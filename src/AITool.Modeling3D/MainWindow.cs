@@ -579,7 +579,28 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    // Mesh-edit panel floating over the left side of the viewport.
+    // Left viewport panel with switchable pages matching the top
+    // viewport menus: 作成 (primitives) / メッシュ編集 (operations).
+    private StackPanel? _leftCreatePage;
+    private StackPanel? _leftMeshPage;
+    private readonly Dictionary<bool, ToggleButton> _leftTabButtons = new();
+    private bool _leftPanelCreatePage;
+    private bool _leftPanelCollapsed;
+
+    private void SyncLeftPanel()
+    {
+        if (_leftCreatePage != null)
+            _leftCreatePage.Visibility =
+                !_leftPanelCollapsed && _leftPanelCreatePage
+                    ? Visibility.Visible : Visibility.Collapsed;
+        if (_leftMeshPage != null)
+            _leftMeshPage.Visibility =
+                !_leftPanelCollapsed && !_leftPanelCreatePage
+                    ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (create, button) in _leftTabButtons)
+            button.IsChecked = create == _leftPanelCreatePage;
+    }
+
     private Border BuildToolbar()
     {
         var bar = new StackPanel
@@ -588,6 +609,53 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(6),
             Width = 140,
         };
+
+        var tabRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+        };
+        foreach (var (create, label) in new[]
+                 { (true, "作成"), (false, "メッシュ編集") })
+        {
+            var tab = new ToggleButton
+            {
+                Content = label,
+                FontSize = 12,
+                MinWidth = 0,
+                Padding = new Thickness(7, 3, 7, 3),
+            };
+            var captured = create;
+            tab.Click += (_, _) =>
+            {
+                _leftPanelCreatePage = captured;
+                SyncLeftPanel();
+            };
+            _leftTabButtons[create] = tab;
+            tabRow.Children.Add(tab);
+        }
+        bar.Children.Add(tabRow);
+
+        // 作成 page: same primitives as the top viewport create menu.
+        _leftCreatePage = new StackPanel { Spacing = 4 };
+        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        {
+            var button = new Button
+            {
+                Content = label,
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+            };
+            var captured = factory;
+            var capturedName = baseName;
+            button.Click += (_, _) => AddPrimitive(capturedName, captured);
+            _leftCreatePage.Children.Add(button);
+        }
+        bar.Children.Add(_leftCreatePage);
+
+        // メッシュ編集 page: same operations as the top viewport menu.
+        _leftMeshPage = new StackPanel { Spacing = 4 };
         foreach (var (label, action, icon) in MeshEditOperations())
         {
             var button = new Button
@@ -605,8 +673,9 @@ public sealed partial class MainWindow : Window
                 captured();
                 _nextHistoryLabel = null;
             };
-            bar.Children.Add(button);
+            _leftMeshPage.Children.Add(button);
         }
+        bar.Children.Add(_leftMeshPage);
 
         bar.Children.Add(new TextBlock
         {
@@ -615,7 +684,12 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(0, 12, 0, 0),
             TextWrapping = TextWrapping.Wrap,
         });
-        MakeCollapsible(bar, "メッシュ編集", leftSide: true);
+        MakeCollapsible(bar, "", leftSide: true, collapsed =>
+        {
+            _leftPanelCollapsed = collapsed;
+            SyncLeftPanel();
+        });
+        SyncLeftPanel();
         return new Border
         {
             Background = new SolidColorBrush(
