@@ -454,6 +454,8 @@ public sealed partial class MainWindow
         {
             created = MeshOps.BevelEdges(obj, edges, width,
                 _bevelSegments, _bevelProfile);
+            _selectedVertices.Clear();
+            _selectedFaces.Clear();
             _selectedEdges.Clear();
             foreach (var e in created) _selectedEdges.Add(e);
         });

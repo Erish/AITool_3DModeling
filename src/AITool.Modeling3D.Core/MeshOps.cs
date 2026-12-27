@@ -538,7 +538,13 @@ public static class MeshOps
         foreach (var edge in edges)
             created.AddRange(BevelSingleEdge(mesh, edge, width,
                 segments, profile));
-        return created.Distinct().ToList();
+        // Corner integration can orphan original endpoint vertices;
+        // remove vertices no face uses and remap the result.
+        var remap = PruneUnusedVertices(mesh);
+        return created
+            .Where(e => remap.ContainsKey(e.A) && remap.ContainsKey(e.B))
+            .Select(e => NormalizeEdge(remap[e.A], remap[e.B]))
+            .Distinct().ToList();
     }
 
     /// <summary>
@@ -622,6 +628,34 @@ public static class MeshOps
             }
         }
         return result;
+    }
+
+    /// <summary>Removes vertices no face references; returns old->new.</summary>
+    private static Dictionary<int, int> PruneUnusedVertices(
+        MeshObject mesh)
+    {
+        var used = mesh.Faces.SelectMany(f => f).ToHashSet();
+        var remap = new Dictionary<int, int>();
+        var vertices = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+        {
+            if (!used.Contains(i)) continue;
+            remap[i] = vertices.Count;
+            vertices.Add(mesh.Vertices[i]);
+            if (i < mesh.Uvs.Count) uvs.Add(mesh.Uvs[i]);
+        }
+        if (remap.Count == mesh.Vertices.Count) return remap;
+        mesh.Vertices.Clear();
+        mesh.Vertices.AddRange(vertices);
+        if (mesh.Uvs.Count > 0)
+        {
+            mesh.Uvs.Clear();
+            mesh.Uvs.AddRange(uvs);
+        }
+        for (var i = 0; i < mesh.Faces.Count; i++)
+            mesh.Faces[i] = mesh.Faces[i].Select(v => remap[v]).ToArray();
+        return remap;
     }
 
     private static List<(int A, int B)> BevelSingleEdge(MeshObject mesh,
