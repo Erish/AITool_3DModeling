@@ -8,10 +8,21 @@ public sealed class History
 {
     private readonly List<(SceneDocument Scene, string Label)> _undo = new();
     private readonly List<(SceneDocument Scene, string Label)> _redo = new();
-    private readonly int _capacity;
+    private int _capacity;
     private string _currentLabel = "初期状態";
 
     public History(int capacity = 60) => _capacity = Math.Max(1, capacity);
+
+    /// <summary>Maximum undo states kept; shrinking trims the oldest.</summary>
+    public int Capacity
+    {
+        get => _capacity;
+        set
+        {
+            _capacity = Math.Max(1, value);
+            while (_undo.Count > _capacity) _undo.RemoveAt(0);
+        }
+    }
 
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;

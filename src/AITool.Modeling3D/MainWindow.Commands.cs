@@ -107,6 +107,11 @@ public sealed partial class MainWindow
 
         bar.Items.Add(BuildPluginMenu());
 
+        var settings = new MenuBarItem { Title = "設定" };
+        settings.Items.Add(MenuItem("設定を開く...",
+            () => _ = ShowSettingsAsync()));
+        bar.Items.Add(settings);
+
         var help = new MenuBarItem { Title = "ヘルプ" };
         help.Items.Add(MenuItem("操作ガイド (Maya式 / Unity座標)",
             () => _ = ShowHelpAsync()));

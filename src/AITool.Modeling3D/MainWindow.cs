@@ -40,6 +40,7 @@ public sealed partial class MainWindow : Window
     }
 
     private SceneDocument _scene = new();
+    private readonly AppSettings _settings = AppSettings.Load();
     private readonly History _history = new();
     private string? _filePath;
     private bool _dirty;
@@ -163,6 +164,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         Title = "AITool 3DModeling";
+        _history.Capacity = _settings.HistoryCapacity;
         // Mica for the long-lived main window (ui-ux-pro-max WinUI
         // guidance); custom title bar so it flows into the chrome.
         SystemBackdrop = new MicaBackdrop();
