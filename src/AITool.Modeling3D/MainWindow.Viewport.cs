@@ -1313,6 +1313,8 @@ public sealed partial class MainWindow
         _dragObjectStart = new();
     private List<Vector3> _dragVertexStart = new();
     private bool _boxSelecting;
+    private bool _loopSelectPending;
+    private bool _loopSelectRing;
     private Point _boxStart;
     private Point _boxCurrent;
 
@@ -1454,7 +1456,15 @@ public sealed partial class MainWindow
             return;
         }
         if (alt && properties.IsLeftButtonPressed)
-            _dragKind = view == ViewKind.Perspective ? DragKind.Orbit : DragKind.Pan;
+        {
+            // Alt+click (no drag) loop-selects in component modes;
+            // Alt+drag still orbits/pans (Maya style).
+            _loopSelectPending = _mode != ComponentMode.Object;
+            _loopSelectRing = e.KeyModifiers.HasFlag(
+                VirtualKeyModifiers.Control);
+            _dragKind = view == ViewKind.Perspective
+                ? DragKind.Orbit : DragKind.Pan;
+        }
         else if (alt && properties.IsMiddleButtonPressed) _dragKind = DragKind.Pan;
         else if (alt && properties.IsRightButtonPressed) _dragKind = DragKind.Dolly;
         else if (properties.IsMiddleButtonPressed) _dragKind = DragKind.Pan;
@@ -1974,6 +1984,19 @@ public sealed partial class MainWindow
         _dragKind = DragKind.None;
         pane.Overlay.ReleasePointerCapture(e.Pointer);
 
+        if (_loopSelectPending)
+        {
+            var ring = _loopSelectRing;
+            _loopSelectPending = false;
+            if (!_dragMoved)
+            {
+                LoopSelect(_dragView, point, ring, _dragShift);
+                RefreshAll();
+                e.Handled = true;
+                return;
+            }
+        }
+
         switch (kind)
         {
             case DragKind.BoxSelect:
@@ -2022,6 +2045,79 @@ public sealed partial class MainWindow
         }
         _dragSnapshot = null;
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// Blender-style loop selection: Alt+click selects the loop
+    /// through the clicked vertex/edge/face; Ctrl+Alt+click selects
+    /// the other direction (edge ring / perpendicular strip).
+    /// Shift adds to the current selection.
+    /// </summary>
+    private void LoopSelect(ViewKind view, Point point, bool ring,
+        bool additive)
+    {
+        if (ActiveObject is not { } obj) return;
+        switch (_mode)
+        {
+            case ComponentMode.Vertex:
+                if (PickVertex(view, point) is { } vertex)
+                {
+                    if (!additive) _selectedVertices.Clear();
+                    foreach (var v in MeshOps.VertexLoopSelect(
+                                 obj, vertex, ring))
+                        _selectedVertices.Add(v);
+                    UpdateStatus($"頂点ループを選択しました" +
+                        $"（{_selectedVertices.Count}頂点）。");
+                }
+                break;
+            case ComponentMode.Edge:
+                if (PickEdge(view, point) is { } edge)
+                {
+                    if (!additive) _selectedEdges.Clear();
+                    foreach (var e in MeshOps.EdgeLoopSelect(obj, edge, ring))
+                        _selectedEdges.Add(e);
+                    UpdateStatus(ring
+                        ? $"エッジリングを選択しました（{_selectedEdges.Count}エッジ）。"
+                        : $"エッジループを選択しました（{_selectedEdges.Count}エッジ）。");
+                }
+                break;
+            case ComponentMode.Face:
+            {
+                var cam = PaneCamera(view);
+                var (origin, direction) = ScreenRay(cam, point);
+                if (PickMesh(obj, origin, direction) is not { } hit) break;
+                var face = obj.Faces[hit.Face];
+                // Direction from the face edge nearest the click.
+                var nearestEdge = 0;
+                var nearestDistance = double.MaxValue;
+                for (var i = 0; i < face.Length; i++)
+                {
+                    if (Project(cam, obj.TransformPoint(
+                                obj.Vertices[face[i]])) is not { } pa ||
+                        Project(cam, obj.TransformPoint(
+                                obj.Vertices[face[(i + 1) % face.Length]]))
+                            is not { } pb)
+                        continue;
+                    var distance = PointSegmentDistance(point,
+                        new Point(pa.X, pa.Y), new Point(pb.X, pb.Y));
+                    if (distance < nearestDistance)
+                    {
+                        nearestDistance = distance;
+                        nearestEdge = i;
+                    }
+                }
+                var edgeIndex = ring
+                    ? (nearestEdge + 1) % face.Length
+                    : nearestEdge;
+                if (!additive) _selectedFaces.Clear();
+                foreach (var f in MeshOps.FaceLoopSelect(
+                             obj, hit.Face, edgeIndex))
+                    _selectedFaces.Add(f);
+                UpdateStatus($"面ループを選択しました" +
+                    $"（{_selectedFaces.Count}面）。");
+                break;
+            }
+        }
     }
 
     private void ClickSelect(ViewKind view, Point point, bool additive)

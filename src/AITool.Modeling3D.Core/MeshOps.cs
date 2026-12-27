@@ -521,6 +521,217 @@ public static class MeshOps
         return true;
     }
 
+    // ---------- loop selection (Blender Alt+click) ----------
+
+    private static List<(int A, int B)> AllEdges(MeshObject mesh)
+    {
+        var edges = new HashSet<(int, int)>();
+        foreach (var face in mesh.Faces)
+            for (var i = 0; i < face.Length; i++)
+                edges.Add(NormalizeEdge(face[i], face[(i + 1) % face.Length]));
+        return edges.ToList();
+    }
+
+    /// <summary>
+    /// Edge loop containing the edge: the chain continuing through
+    /// shared faces, choosing the straightest continuation at each
+    /// vertex. With <paramref name="ring"/>, the edge ring instead:
+    /// parallel edges connected across quad faces.
+    /// </summary>
+    public static List<(int A, int B)> EdgeLoopSelect(MeshObject mesh,
+        (int A, int B) edge, bool ring = false)
+    {
+        edge = NormalizeEdge(edge.A, edge.B);
+        var result = new HashSet<(int, int)> { edge };
+        if (ring)
+        {
+            var queue = new Queue<(int, int)>();
+            queue.Enqueue(edge);
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                foreach (var face in mesh.Faces)
+                {
+                    if (face.Length != 4) continue;
+                    for (var i = 0; i < 4; i++)
+                    {
+                        if (NormalizeEdge(face[i], face[(i + 1) % 4]) !=
+                            current)
+                            continue;
+                        var opposite = NormalizeEdge(face[(i + 2) % 4],
+                            face[(i + 3) % 4]);
+                        if (result.Add(opposite)) queue.Enqueue(opposite);
+                    }
+                }
+            }
+            return result.ToList();
+        }
+
+        var allEdges = AllEdges(mesh);
+        foreach (var startVertex in new[] { edge.A, edge.B })
+        {
+            var current = edge;
+            var vertex = startVertex;
+            for (var guard = 0; guard < 10000; guard++)
+            {
+                var other = current.A == vertex ? current.B : current.A;
+                var direction = mesh.Vertices[vertex] - mesh.Vertices[other];
+                if (direction.LengthSquared() < 1e-12f) break;
+                direction = Vector3.Normalize(direction);
+                (int A, int B)? best = null;
+                var bestDot = -2f;
+                foreach (var candidate in allEdges)
+                {
+                    if (candidate == current) continue;
+                    if (candidate.A != vertex && candidate.B != vertex)
+                        continue;
+                    // Must share a face with the current edge.
+                    var sharesFace = mesh.Faces.Any(face =>
+                        face.Contains(current.A) && face.Contains(current.B) &&
+                        face.Contains(candidate.A) &&
+                        face.Contains(candidate.B));
+                    if (!sharesFace) continue;
+                    var next = candidate.A == vertex
+                        ? candidate.B : candidate.A;
+                    var candidateDirection =
+                        mesh.Vertices[next] - mesh.Vertices[vertex];
+                    if (candidateDirection.LengthSquared() < 1e-12f)
+                        continue;
+                    var dot = Vector3.Dot(direction,
+                        Vector3.Normalize(candidateDirection));
+                    if (dot > bestDot)
+                    {
+                        bestDot = dot;
+                        best = candidate;
+                    }
+                }
+                if (best is not { } nextEdge) break;
+                if (!result.Add(nextEdge)) break;
+                vertex = nextEdge.A == vertex ? nextEdge.B : nextEdge.A;
+                current = nextEdge;
+            }
+        }
+        return result.ToList();
+    }
+
+    /// <summary>
+    /// Face loop strip starting at the face, crossing the face edge
+    /// at <paramref name="edgeIndex"/> (and the opposite edge of
+    /// each quad) in both directions.
+    /// </summary>
+    public static List<int> FaceLoopSelect(MeshObject mesh, int faceIndex,
+        int edgeIndex)
+    {
+        var result = new HashSet<int> { faceIndex };
+        if (faceIndex < 0 || faceIndex >= mesh.Faces.Count)
+            return result.ToList();
+        int NeighborAcross(int face, (int A, int B) edge)
+        {
+            for (var i = 0; i < mesh.Faces.Count; i++)
+            {
+                if (i == face) continue;
+                if (FaceHasEdge(mesh.Faces[i], edge)) return i;
+            }
+            return -1;
+        }
+        foreach (var direction in new[] { 0, 2 })
+        {
+            var face = faceIndex;
+            var index = (edgeIndex + direction) % mesh.Faces[face].Length;
+            for (var guard = 0; guard < 10000; guard++)
+            {
+                var current = mesh.Faces[face];
+                if (current.Length != 4) break;
+                var edge = NormalizeEdge(current[index],
+                    current[(index + 1) % 4]);
+                var neighbor = NeighborAcross(face, edge);
+                if (neighbor < 0 || !result.Add(neighbor)) break;
+                var neighborFace = mesh.Faces[neighbor];
+                if (neighborFace.Length != 4) break;
+                var sharedIndex = -1;
+                for (var i = 0; i < 4; i++)
+                {
+                    if (NormalizeEdge(neighborFace[i],
+                            neighborFace[(i + 1) % 4]) == edge)
+                        sharedIndex = i;
+                }
+                if (sharedIndex < 0) break;
+                face = neighbor;
+                index = (sharedIndex + 2) % 4;
+            }
+        }
+        return result.ToList();
+    }
+
+    /// <summary>
+    /// Vertex loop through the vertex: straightest continuation in
+    /// both directions. With <paramref name="alternate"/>, the
+    /// next-straightest initial direction pair is used instead.
+    /// </summary>
+    public static List<int> VertexLoopSelect(MeshObject mesh, int vertex,
+        bool alternate = false)
+    {
+        var result = new HashSet<int> { vertex };
+        var allEdges = AllEdges(mesh);
+        List<int> Neighbors(int v) => allEdges
+            .Where(e => e.A == v || e.B == v)
+            .Select(e => e.A == v ? e.B : e.A).ToList();
+        Vector3 Direction(int from, int to)
+        {
+            var d = mesh.Vertices[to] - mesh.Vertices[from];
+            return d.LengthSquared() < 1e-12f
+                ? Vector3.Zero : Vector3.Normalize(d);
+        }
+        var neighbors = Neighbors(vertex);
+        if (neighbors.Count == 0) return result.ToList();
+        var pairs = new List<(float Dot, int First, int Second)>();
+        for (var i = 0; i < neighbors.Count; i++)
+            for (var j = i + 1; j < neighbors.Count; j++)
+                pairs.Add((Vector3.Dot(Direction(vertex, neighbors[i]),
+                    Direction(vertex, neighbors[j])),
+                    neighbors[i], neighbors[j]));
+        pairs.Sort((a, b) => a.Dot.CompareTo(b.Dot));
+        var starts = new List<int>();
+        if (pairs.Count > 0)
+        {
+            var pair = pairs[alternate && pairs.Count > 1 ? 1 : 0];
+            starts.Add(pair.First);
+            starts.Add(pair.Second);
+        }
+        else
+        {
+            starts.Add(neighbors[0]);
+        }
+        foreach (var start in starts)
+        {
+            var previous = vertex;
+            var current = start;
+            for (var guard = 0; guard < 10000; guard++)
+            {
+                if (!result.Add(current)) break;
+                var direction = Direction(previous, current);
+                int? best = null;
+                var bestDot = -2f;
+                foreach (var next in Neighbors(current))
+                {
+                    if (next == previous) continue;
+                    var dot = Vector3.Dot(direction,
+                        Direction(current, next));
+                    if (dot > bestDot)
+                    {
+                        bestDot = dot;
+                        best = next;
+                    }
+                }
+                // Stop at boundaries instead of turning along them.
+                if (best is not { } nextVertex || bestDot < 0.5f) break;
+                previous = current;
+                current = nextVertex;
+            }
+        }
+        return result.ToList();
+    }
+
     /// <summary>
     /// Blender-style knife cut: splits faces along a polyline whose
     /// points lie on the mesh surface (local coordinates). Each
