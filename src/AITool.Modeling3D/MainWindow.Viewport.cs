@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.System;
 
@@ -35,6 +36,7 @@ public sealed partial class MainWindow
         public required Border Border;
         public required SwapChainPanel Panel;
         public required Border Overlay;
+        public required Canvas RingCanvas;
         public GpuRenderer.Surface? Surface;
     }
 
@@ -104,8 +106,10 @@ public sealed partial class MainWindow
             Child = label,
             IsHitTestVisible = false,
         };
+        var ringCanvas = new Canvas { IsHitTestVisible = false };
         var overlayGrid = new Grid();
         overlayGrid.Children.Add(labelBackground);
+        overlayGrid.Children.Add(ringCanvas);
         var overlay = new Border
         {
             Background = new SolidColorBrush(Colors.Transparent),
@@ -124,6 +128,7 @@ public sealed partial class MainWindow
             Border = border,
             Panel = panel,
             Overlay = overlay,
+            RingCanvas = ringCanvas,
         };
         overlay.PointerPressed += (sender, e) => OnViewportPointerPressed(kind, e);
         overlay.PointerMoved += (sender, e) => OnViewportPointerMoved(kind, e);
@@ -983,7 +988,7 @@ public sealed partial class MainWindow
         Dolly,
         Transform,
         BoxSelect,
-        MaybeClick,
+        RingMenu,
     }
 
     private DragKind _dragKind = DragKind.None;
@@ -1020,6 +1025,16 @@ public sealed partial class MainWindow
         _dragLast = point;
         _dragMoved = false;
 
+        if (_ringMenuOpen && _ringMenuPinned && properties.IsLeftButtonPressed)
+        {
+            // Click selection while the ring menu stays open.
+            var item = RingItemAt(view, point);
+            CloseRingMenu();
+            _dragKind = DragKind.None;
+            if (item >= 0) ExecuteRingItem(item);
+            e.Handled = true;
+            return;
+        }
         if (alt && properties.IsLeftButtonPressed)
             _dragKind = view == ViewKind.Perspective ? DragKind.Orbit : DragKind.Pan;
         else if (alt && properties.IsMiddleButtonPressed) _dragKind = DragKind.Pan;
@@ -1041,7 +1056,10 @@ public sealed partial class MainWindow
         }
         else if (properties.IsRightButtonPressed)
         {
-            _dragKind = DragKind.MaybeClick;
+            // Maya marking menu / curve-flick style: the ring appears as soon
+            // as the button is pressed, centered on the cursor.
+            _dragKind = DragKind.RingMenu;
+            OpenRingMenu(view, point);
         }
         else
         {
@@ -1082,6 +1100,9 @@ public sealed partial class MainWindow
 
         switch (_dragKind)
         {
+            case DragKind.RingMenu:
+                UpdateRingHighlight(point);
+                break;
             case DragKind.Orbit:
                 // Maya tumble (perspective only).
                 _camYawDeg -= dx * 0.45;
@@ -1346,17 +1367,22 @@ public sealed partial class MainWindow
                 if (!_dragMoved) ClickSelect(_dragView, point, _dragShift);
                 RefreshAll();
                 break;
-            case DragKind.MaybeClick:
-                if (!_dragMoved)
+            case DragKind.RingMenu:
+            {
+                var item = RingItemAt(_dragView, point);
+                if (item >= 0)
                 {
-                    var flyout = BuildViewportFlyout();
-                    flyout.ShowAt(pane.Overlay,
-                        new FlyoutShowOptions
-                        {
-                            Position = e.GetCurrentPoint(pane.Overlay).Position,
-                        });
+                    CloseRingMenu();
+                    ExecuteRingItem(item);
+                }
+                else
+                {
+                    // Released near the center: keep the ring open for a
+                    // click selection (Esc or clicking outside cancels).
+                    _ringMenuPinned = true;
                 }
                 break;
+            }
         }
         _dragSnapshot = null;
         e.Handled = true;
@@ -1515,6 +1541,187 @@ public sealed partial class MainWindow
         e.Handled = true;
     }
 
+
+    // ---------- ring menu (Maya marking menu / curve-flick style) ----------
+
+    private bool _ringMenuOpen;
+    private bool _ringMenuPinned;
+    private ViewKind _ringMenuView = ViewKind.Perspective;
+    private Point _ringMenuCenter;
+    private int _ringMenuHighlight = -1;
+
+    private const double RingInnerRadius = 40;
+    private const double RingOuterRadius = 112;
+    private const double RingLabelRadius = 76;
+
+    // Clockwise from the top: component modes, then tools.
+    private (string Label, Action Action)[] RingItems() => new (string, Action)[]
+    {
+        ("オブジェクト", () => SetComponentMode(ComponentMode.Object)),
+        ("頂点", () => SetComponentMode(ComponentMode.Vertex)),
+        ("エッジ", () => SetComponentMode(ComponentMode.Edge)),
+        ("フェース", () => SetComponentMode(ComponentMode.Face)),
+        ("スケール", () => SelectTool(Tool.Scale)),
+        ("回転", () => SelectTool(Tool.Rotate)),
+        ("移動", () => SelectTool(Tool.Move)),
+        ("選択", () => SelectTool(Tool.Select)),
+    };
+
+    private void OpenRingMenu(ViewKind view, Point center)
+    {
+        CloseRingMenu();
+        _ringMenuOpen = true;
+        _ringMenuPinned = false;
+        _ringMenuView = view;
+        _ringMenuCenter = center;
+        _ringMenuHighlight = -1;
+        DrawRingMenu();
+    }
+
+    private void CloseRingMenu()
+    {
+        if (!_ringMenuOpen) return;
+        _panes[_ringMenuView].RingCanvas.Children.Clear();
+        _ringMenuOpen = false;
+        _ringMenuPinned = false;
+        _ringMenuHighlight = -1;
+    }
+
+    private int RingItemAt(ViewKind view, Point point)
+    {
+        if (!_ringMenuOpen || view != _ringMenuView) return -1;
+        var dx = point.X - _ringMenuCenter.X;
+        var dy = point.Y - _ringMenuCenter.Y;
+        var distance = Math.Sqrt(dx * dx + dy * dy);
+        if (distance < RingInnerRadius - 4) return -1;
+        // Angle clockwise from the top, in 45-degree sectors.
+        var angle = Math.Atan2(dx, -dy) * 180.0 / Math.PI;
+        if (angle < 0) angle += 360;
+        return (int)Math.Round(angle / 45.0) % 8;
+    }
+
+    private void UpdateRingHighlight(Point point)
+    {
+        var item = RingItemAt(_ringMenuView, point);
+        if (item == _ringMenuHighlight) return;
+        _ringMenuHighlight = item;
+        DrawRingMenu();
+    }
+
+    private void ExecuteRingItem(int item)
+    {
+        var items = RingItems();
+        if (item < 0 || item >= items.Length) return;
+        items[item].Action();
+    }
+
+    private void DrawRingMenu()
+    {
+        var canvas = _panes[_ringMenuView].RingCanvas;
+        canvas.Children.Clear();
+        if (!_ringMenuOpen) return;
+        var center = _ringMenuCenter;
+        var items = RingItems();
+
+        for (var i = 0; i < items.Length; i++)
+        {
+            var highlighted = i == _ringMenuHighlight;
+            var sector = new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = RingSectorGeometry(center, i),
+                Fill = new SolidColorBrush(highlighted
+                    ? Windows.UI.Color.FromArgb(235, 240, 140, 40)
+                    : Windows.UI.Color.FromArgb(215, 45, 45, 48)),
+                Stroke = new SolidColorBrush(
+                    Windows.UI.Color.FromArgb(255, 25, 25, 27)),
+                StrokeThickness = 1.5,
+            };
+            canvas.Children.Add(sector);
+
+            var angle = (-90 + i * 45) * Math.PI / 180.0;
+            var label = new TextBlock
+            {
+                Text = items[i].Label,
+                FontSize = 13,
+                Width = 84,
+                TextAlignment = TextAlignment.Center,
+                Foreground = new SolidColorBrush(highlighted
+                    ? Colors.Black
+                    : Colors.White),
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(label,
+                center.X + Math.Cos(angle) * RingLabelRadius - 42);
+            Canvas.SetTop(label,
+                center.Y + Math.Sin(angle) * RingLabelRadius - 10);
+            canvas.Children.Add(label);
+        }
+
+        var centerCircle = new Ellipse
+        {
+            Width = RingInnerRadius * 2 - 6,
+            Height = RingInnerRadius * 2 - 6,
+            Fill = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(225, 35, 35, 38)),
+            Stroke = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(255, 120, 120, 125)),
+            StrokeThickness = 1.5,
+        };
+        Canvas.SetLeft(centerCircle, center.X - RingInnerRadius + 3);
+        Canvas.SetTop(centerCircle, center.Y - RingInnerRadius + 3);
+        canvas.Children.Add(centerCircle);
+
+        var centerLabel = new TextBlock
+        {
+            Text = _ringMenuHighlight >= 0
+                ? items[_ringMenuHighlight].Label
+                : "フリック",
+            FontSize = 11,
+            Width = 72,
+            TextAlignment = TextAlignment.Center,
+            Foreground = new SolidColorBrush(Colors.White),
+            IsHitTestVisible = false,
+        };
+        Canvas.SetLeft(centerLabel, center.X - 36);
+        Canvas.SetTop(centerLabel, center.Y - 8);
+        canvas.Children.Add(centerLabel);
+    }
+
+    private static PathGeometry RingSectorGeometry(Point center, int index)
+    {
+        const double gapDegrees = 2.5;
+        var startAngle = (-90 + index * 45 - 22.5 + gapDegrees) * Math.PI / 180.0;
+        var endAngle = (-90 + index * 45 + 22.5 - gapDegrees) * Math.PI / 180.0;
+        Point At(double radius, double angle) => new(
+            center.X + Math.Cos(angle) * radius,
+            center.Y + Math.Sin(angle) * radius);
+
+        var figure = new PathFigure
+        {
+            StartPoint = At(RingInnerRadius, startAngle),
+            IsClosed = true,
+        };
+        figure.Segments.Add(new LineSegment
+            { Point = At(RingOuterRadius, startAngle) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = At(RingOuterRadius, endAngle),
+            Size = new Size(RingOuterRadius, RingOuterRadius),
+            SweepDirection = SweepDirection.Clockwise,
+        });
+        figure.Segments.Add(new LineSegment
+            { Point = At(RingInnerRadius, endAngle) });
+        figure.Segments.Add(new ArcSegment
+        {
+            Point = At(RingInnerRadius, startAngle),
+            Size = new Size(RingInnerRadius, RingInnerRadius),
+            SweepDirection = SweepDirection.Counterclockwise,
+        });
+        var geometry = new PathGeometry();
+        geometry.Figures.Add(figure);
+        return geometry;
+    }
+
     // ---------- keyboard (Maya hotkeys) ----------
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
@@ -1605,7 +1812,11 @@ public sealed partial class MainWindow
                 DeleteSelected();
                 break;
             case VirtualKey.Escape:
-                if (_dragKind == DragKind.Transform && _dragSnapshot != null &&
+                if (_ringMenuOpen)
+                {
+                    CloseRingMenu();
+                }
+                else if (_dragKind == DragKind.Transform && _dragSnapshot != null &&
                     _dragHistoryPushed)
                 {
                     _scene = _dragSnapshot;

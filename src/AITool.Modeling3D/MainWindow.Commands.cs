@@ -117,36 +117,6 @@ public sealed partial class MainWindow
         return item;
     }
 
-    private MenuFlyout BuildViewportFlyout()
-    {
-        var flyout = new MenuFlyout();
-        flyout.Items.Add(MenuItem("オブジェクトモード (F8)",
-            () => SetComponentMode(ComponentMode.Object)));
-        flyout.Items.Add(MenuItem("頂点モード (F9)",
-            () => SetComponentMode(ComponentMode.Vertex)));
-        flyout.Items.Add(MenuItem("エッジモード (F10)",
-            () => SetComponentMode(ComponentMode.Edge)));
-        flyout.Items.Add(MenuItem("フェースモード (F11)",
-            () => SetComponentMode(ComponentMode.Face)));
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        var create = new MenuFlyoutSubItem { Text = "作成" };
-        foreach (var (label, baseName, factory) in PrimitiveFactories())
-        {
-            var capturedName = baseName;
-            var capturedFactory = factory;
-            create.Items.Add(MenuItem(label,
-                () => AddPrimitive(capturedName, capturedFactory)));
-        }
-        flyout.Items.Add(create);
-        flyout.Items.Add(MenuItem("押し出し", () => _ = ExtrudeAsync()));
-        flyout.Items.Add(MenuItem("インセット", () => _ = InsetAsync()));
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(MenuItem("選択にフォーカス (F)", FrameSelection));
-        flyout.Items.Add(MenuItem("複製 (Ctrl+D)", DuplicateSelected));
-        flyout.Items.Add(MenuItem("削除 (Delete)", DeleteSelected));
-        return flyout;
-    }
-
     // ---------- scene commands ----------
 
     private void AddPrimitive(string baseName, Func<string, MeshObject> factory)
@@ -694,7 +664,7 @@ public sealed partial class MainWindow
                 "4: ワイヤーフレーム / 5: ソリッド / 6: マテリアル\n" +
                 "X/Y/Z: 軸制限の切替 / Ctrl+ドラッグ: スナップ / Shift+クリック: 追加選択\n" +
                 "Space: QuadView切替（QuadView中はマウスカーソルのあるビューへ）\n" +
-                "右クリック: マーキングメニュー風コンテキストメニュー\n" +
+                "右クリック: カーソル中心のリングメニュー（押してフリック方向へ離すと実行、中心で離すと開いたまま）\n" +
                 "移動ハンドルは矢印型、スケールハンドルは四角形です。\n\n" +
                 "■ 座標系統: Unity式\n" +
                 "Y-up 左手系、単位はメートル。X=右 (赤) / Y=上 (緑) / Z=前方 (青)。\n" +
