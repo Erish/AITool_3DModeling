@@ -55,7 +55,7 @@ public sealed partial class MainWindow
         bar.Items.Add(create);
 
         var mesh = new MenuBarItem { Title = "メッシュ" };
-        mesh.Items.Add(MenuItem("押し出し (選択フェース)", () => _ = ExtrudeAsync()));
+        mesh.Items.Add(MenuItem("押し出し (選択フェース)", StartExtrude));
         mesh.Items.Add(MenuItem("インセット (選択フェース)", () => _ = InsetAsync()));
         mesh.Items.Add(MenuItem("細分化", SubdivideActive));
         mesh.Items.Add(new MenuFlyoutSeparator());
@@ -269,18 +269,51 @@ public sealed partial class MainWindow
 
     // ---------- mesh operations ----------
 
-    private async Task ExtrudeAsync()
+    /// <summary>
+    /// Handle-driven extrude: pressing extrude with faces selected creates
+    /// the caps in place and switches to dragging them with the current
+    /// tool's handle. Releasing the drag confirms the extrusion there;
+    /// Esc cancels back to the pre-extrude state.
+    /// </summary>
+    private void StartExtrude()
     {
+        if (_extrudeDragMode) return;
         if (!EnsureFaceSelection()) return;
-        var distance = await ShowNumberDialogAsync("押し出し", "距離 (m)",
-            0.25, -10, 10);
-        if (distance is not { } value || ActiveObject is not { } obj) return;
+        if (ActiveObject is not { } obj) return;
+        if (_tool == Tool.Select) SelectTool(Tool.Move);
+        _extrudeSnapshot = _scene.Clone();
+        _extrudeFacesBefore = new HashSet<int>(_selectedFaces);
         Execute(() =>
         {
-            var caps = MeshOps.ExtrudeFaces(obj, _selectedFaces, (float)value);
+            var caps = MeshOps.ExtrudeFaces(obj, _selectedFaces, 0f);
             _selectedFaces.Clear();
             foreach (var cap in caps) _selectedFaces.Add(cap);
         });
+        _extrudeDragMode = true;
+        UpdateStatus(_tool switch
+        {
+            Tool.Scale => "押し出し: スケールハンドルをドラッグ（各フェース中心が原点）。離すと確定、Escでキャンセル",
+            Tool.Rotate => "押し出し: 回転ハンドルをドラッグ。離すと確定、Escでキャンセル",
+            _ => "押し出し: 移動ハンドルをドラッグ。離した位置まで押し出して確定、Escでキャンセル",
+        });
+    }
+
+    private void ConfirmExtrude()
+    {
+        _extrudeDragMode = false;
+        _extrudeSnapshot = null;
+        UpdateStatus("押し出しを確定しました。");
+    }
+
+    private void CancelExtrude()
+    {
+        if (_extrudeSnapshot != null) _scene = _extrudeSnapshot;
+        _extrudeDragMode = false;
+        _extrudeSnapshot = null;
+        _selectedFaces.Clear();
+        _selectedFaces.UnionWith(_extrudeFacesBefore);
+        RefreshAll();
+        UpdateStatus("押し出しをキャンセルしました。");
     }
 
     private async Task InsetAsync()

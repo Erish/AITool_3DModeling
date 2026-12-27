@@ -54,6 +54,9 @@ public sealed partial class MainWindow : Window
     private float _snapScale = 0.1f;
     private bool _pivotWorldOrigin;
     private float _gizmoScale = 1f;
+    private bool _extrudeDragMode;
+    private SceneDocument? _extrudeSnapshot;
+    private HashSet<int> _extrudeFacesBefore = new();
     private TextBlock? _toolSettingsLabel;
     private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();
     private bool _showGrid = true;
@@ -597,7 +600,7 @@ public sealed partial class MainWindow : Window
 
     private (string Label, Action Action)[] MeshEditOperations() => new[]
     {
-        ("押し出し", (Action)(() => _ = ExtrudeAsync())),
+        ("押し出し", (Action)StartExtrude),
         ("インセット", (Action)(() => _ = InsetAsync())),
         ("細分化", (Action)SubdivideActive),
         ("法線反転", (Action)FlipActive),

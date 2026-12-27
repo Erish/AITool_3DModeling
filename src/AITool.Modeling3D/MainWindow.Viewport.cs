@@ -1140,7 +1140,7 @@ public sealed partial class MainWindow
     private void BeginTransformDrag(ViewKind view, Point point)
     {
         _dragSnapshot = _scene.Clone();
-        _dragHistoryPushed = false;
+        _dragHistoryPushed = _extrudeDragMode;
         _dragUniformScale = _tool == Tool.Scale && IsNearGizmoCenter(view, point);
         _dragAxis = _dragUniformScale ? Axis.None : PickGizmoAxis(view, point);
         if (_dragAxis == Axis.None && !_dragUniformScale)
@@ -1495,15 +1495,48 @@ public sealed partial class MainWindow
                 obj.Position = _dragCenter + offset * factors;
             }
         }
-        else if (ActiveObject is { } active)
+        else if (ActiveObject is { } active && _extrudeDragMode &&
+                 _mode == ComponentMode.Face)
+        {
+            // Extrude + scale: each cap face scales around its own center,
+            // by the amount the scale handle moved. Vertices shared by
+            // several caps average the per-face results.
+            var accumulated = new Dictionary<int, (Vector3 Sum, int Count)>();
+            foreach (var faceIndex in _selectedFaces)
+            {
+                if (faceIndex < 0 || faceIndex >= active.Faces.Count) continue;
+                var face = active.Faces[faceIndex];
+                var center = Vector3.Zero;
+                var valid = 0;
+                foreach (var i in face)
+                {
+                    if (i >= _dragVertexStart.Count) continue;
+                    center += active.TransformPoint(_dragVertexStart[i]);
+                    valid++;
+                }
+                if (valid == 0) continue;
+                center /= valid;
+                foreach (var i in face)
+                {
+                    if (i >= _dragVertexStart.Count) continue;
+                    var worldStart = active.TransformPoint(_dragVertexStart[i]);
+                    var worldScaled = center + (worldStart - center) * factors;
+                    accumulated.TryGetValue(i, out var entry);
+                    accumulated[i] = (entry.Sum + worldScaled, entry.Count + 1);
+                }
+            }
+            foreach (var (i, entry) in accumulated)
+                active.Vertices[i] = WorldToLocalPoint(active, entry.Sum / entry.Count);
+        }
+        else if (ActiveObject is { } activeObj)
         {
             foreach (var i in SelectedComponentVertices())
             {
                 if (i >= _dragVertexStart.Count) continue;
-                var worldStart = active.TransformPoint(_dragVertexStart[i]);
+                var worldStart = activeObj.TransformPoint(_dragVertexStart[i]);
                 var worldScaled = _dragCenter
                     + (worldStart - _dragCenter) * factors;
-                active.Vertices[i] = WorldToLocalPoint(active, worldScaled);
+                activeObj.Vertices[i] = WorldToLocalPoint(activeObj, worldScaled);
             }
         }
     }
@@ -1539,8 +1572,16 @@ public sealed partial class MainWindow
                 RefreshAll();
                 break;
             case DragKind.Transform:
-                if (!_dragMoved) ClickSelect(_dragView, point, _dragShift);
-                RefreshAll();
+                if (_extrudeDragMode)
+                {
+                    RefreshAll();
+                    if (_dragMoved) ConfirmExtrude();
+                }
+                else
+                {
+                    if (!_dragMoved) ClickSelect(_dragView, point, _dragShift);
+                    RefreshAll();
+                }
                 break;
             case DragKind.RingMenu:
             {
@@ -1990,6 +2031,10 @@ public sealed partial class MainWindow
                 if (_ringMenuOpen)
                 {
                     CloseRingMenu();
+                }
+                else if (_extrudeDragMode && _dragKind != DragKind.Transform)
+                {
+                    CancelExtrude();
                 }
                 else if (_dragKind == DragKind.Transform && _dragSnapshot != null &&
                     _dragHistoryPushed)
