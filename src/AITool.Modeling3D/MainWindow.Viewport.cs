@@ -687,6 +687,18 @@ public sealed partial class MainWindow
                     offsetObject.TransformPoint(b), previewColor);
             }
         }
+        if (_bevelMode && _bevelEdges.Count > 0 &&
+            ActiveObject is { } bevelObject)
+        {
+            var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
+            foreach (var (a, b) in MeshOps.BevelPreview(
+                         bevelObject, _bevelEdges, _bevelDragWidth))
+            {
+                AddOverlayLine(overlayLines, cam,
+                    bevelObject.TransformPoint(a),
+                    bevelObject.TransformPoint(b), previewColor);
+            }
+        }
         if (_boxSelecting && view == _dragView)
         {
             var white = new Vector4(1, 1, 1, 1);
@@ -1162,6 +1174,7 @@ public sealed partial class MainWindow
         RingMenu,
         EdgeLoop,
         EdgeOffset,
+        Bevel,
     }
 
     private DragKind _dragKind = DragKind.None;
@@ -1254,6 +1267,37 @@ public sealed partial class MainWindow
             }
             _dragKind = DragKind.EdgeOffset;
             _edgeOffsetAmount = 0.01f;
+            pane.Overlay.CapturePointer(e.Pointer);
+            RenderViewport();
+            e.Handled = true;
+            return;
+        }
+        if (_bevelMode && !alt && properties.IsRightButtonPressed)
+        {
+            CancelBevel();
+            _dragKind = DragKind.None;
+            e.Handled = true;
+            return;
+        }
+        if (_bevelMode && !alt && properties.IsLeftButtonPressed)
+        {
+            if (PickEdge(view, point) is { } picked)
+            {
+                if (!_bevelEdges.Contains(picked))
+                {
+                    _bevelEdges.Clear();
+                    _bevelEdges.Add(picked);
+                    _selectedEdges.Clear();
+                    _selectedEdges.Add(picked);
+                }
+            }
+            else if (_bevelEdges.Count == 0)
+            {
+                e.Handled = true;
+                return;
+            }
+            _dragKind = DragKind.Bevel;
+            _bevelDragWidth = _bevelWidth;
             pane.Overlay.CapturePointer(e.Pointer);
             RenderViewport();
             e.Handled = true;
@@ -1416,6 +1460,20 @@ public sealed partial class MainWindow
                 break;
             case DragKind.EdgeOffset:
                 if (_dragMoved) UpdateEdgeOffsetAmount(point);
+                break;
+            case DragKind.Bevel:
+                if (_dragMoved)
+                {
+                    var bevelDx = point.X - _dragStart.X;
+                    var bevelDy = point.Y - _dragStart.Y;
+                    _bevelDragWidth = Math.Clamp(
+                        _bevelWidth + (float)(bevelDx - bevelDy) / 250f,
+                        0.001f, 10f);
+                    UpdateStatus(
+                        $"ベベル: 幅 {_bevelDragWidth:0.###}m" +
+                        "（離して確定、Escでキャンセル）");
+                    RenderViewport();
+                }
                 break;
         }
         _dragLast = point;
@@ -1794,6 +1852,9 @@ public sealed partial class MainWindow
                 break;
             case DragKind.EdgeOffset:
                 ConfirmEdgeOffset(_dragMoved ? _edgeOffsetAmount : 0.2f);
+                break;
+            case DragKind.Bevel:
+                ConfirmBevel(_dragMoved ? _bevelDragWidth : _bevelWidth);
                 break;
             case DragKind.RingMenu:
             {
@@ -2262,6 +2323,10 @@ public sealed partial class MainWindow
                 else if (_edgeOffsetMode)
                 {
                     CancelEdgeOffset();
+                }
+                else if (_bevelMode)
+                {
+                    CancelBevel();
                 }
                 else if (_extrudeDragMode && _dragKind != DragKind.Transform)
                 {

@@ -78,6 +78,9 @@ public sealed partial class MainWindow : Window
     private bool _edgeOffsetMode;
     private readonly List<(int A, int B)> _edgeOffsetEdges = new();
     private float _edgeOffsetAmount = 0.2f;
+    private bool _bevelMode;
+    private readonly List<(int A, int B)> _bevelEdges = new();
+    private float _bevelDragWidth = 0.05f;
     private TextBlock? _toolSettingsLabel;
     private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();
     private bool _showGrid = true;
@@ -771,7 +774,7 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(profileSlider);
         var bevelButton = new Button
         {
-            Content = "選択エッジにベベル",
+            Content = "ベベルを開始",
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };

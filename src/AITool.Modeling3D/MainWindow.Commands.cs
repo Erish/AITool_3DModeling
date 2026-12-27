@@ -409,6 +409,12 @@ public sealed partial class MainWindow
     /// widens the offset of the two new loops; releasing confirms. A plain
     /// click uses the default amount. Esc cancels.
     /// </summary>
+    /// <summary>
+    /// Bevel placement mode: pressing the button does not execute;
+    /// clicking the target edge confirms with the tool-settings
+    /// width, dragging adjusts the width and release confirms.
+    /// Esc/right-click cancels.
+    /// </summary>
     private void BevelActive()
     {
         if (ActiveLocked()) return;
@@ -418,24 +424,51 @@ public sealed partial class MainWindow
             return;
         }
         if (_mode != ComponentMode.Edge) SetComponentMode(ComponentMode.Edge);
-        if (_selectedEdges.Count == 0)
+        _bevelMode = true;
+        _bevelEdges.Clear();
+        _bevelEdges.AddRange(_selectedEdges);
+        _bevelDragWidth = _bevelWidth;
+        RenderViewport();
+        UpdateStatus(_bevelEdges.Count > 0
+            ? $"ベベル: 対象エッジ（{_bevelEdges.Count}本）をクリックで確定、" +
+              $"ドラッグで幅調整（現在 {_bevelWidth:0.###}m、" +
+              $"{_bevelSegments}セグメント）。Escでキャンセル。"
+            : "ベベル: 対象エッジをクリックで確定、ドラッグで幅調整。" +
+              "Escでキャンセル。");
+    }
+
+    private void ConfirmBevel(float width)
+    {
+        _bevelMode = false;
+        if (ActiveObject is not { } obj || _bevelEdges.Count == 0)
         {
-            UpdateStatus("ベベル: エッジを選択してください。");
+            _bevelEdges.Clear();
+            RefreshAll();
             return;
         }
-        var edges = _selectedEdges.ToList();
+        var edges = _bevelEdges.ToList();
+        _bevelEdges.Clear();
+        _bevelWidth = width;
         var created = new List<(int A, int B)>();
         Execute(() =>
         {
-            created = MeshOps.BevelEdges(obj, edges, _bevelWidth,
+            created = MeshOps.BevelEdges(obj, edges, width,
                 _bevelSegments, _bevelProfile);
             _selectedEdges.Clear();
             foreach (var e in created) _selectedEdges.Add(e);
         });
         UpdateStatus(created.Count > 0
-            ? $"ベベルを作成しました（幅 {_bevelWidth:0.###}m、" +
+            ? $"ベベルを作成しました（幅 {width:0.###}m、" +
               $"{_bevelSegments}セグメント、プロファイル {_bevelProfile:0.##}）。"
             : "ベベルを作成できませんでした。");
+    }
+
+    private void CancelBevel()
+    {
+        _bevelMode = false;
+        _bevelEdges.Clear();
+        RenderViewport();
+        UpdateStatus("ベベルをキャンセルしました。");
     }
 
     private void EdgeOffsetActive()

@@ -541,6 +541,37 @@ public static class MeshOps
         return created.Distinct().ToList();
     }
 
+    /// <summary>Preview segments for a bevel of the given width.</summary>
+    public static List<(Vector3 A, Vector3 B)> BevelPreview(
+        MeshObject mesh, IReadOnlyCollection<(int A, int B)> edges,
+        float width)
+    {
+        var selected = edges.Select(e => NormalizeEdge(e.A, e.B))
+            .ToHashSet();
+        var fractions = new List<float>();
+        foreach (var face in mesh.Faces)
+        {
+            var n = face.Length;
+            for (var i = 0; i < n; i++)
+            {
+                if (!selected.Contains(NormalizeEdge(face[i],
+                        face[(i + 1) % n])))
+                    continue;
+                var v0 = mesh.Vertices[face[i]];
+                var v1 = mesh.Vertices[face[(i + 1) % n]];
+                var prev = mesh.Vertices[face[(i - 1 + n) % n]];
+                var next = mesh.Vertices[face[(i + 2) % n]];
+                var faceWidth = ((prev - v0).Length() +
+                                 (next - v1).Length()) / 2f;
+                if (faceWidth > 1e-6f) fractions.Add(width / faceWidth);
+            }
+        }
+        if (fractions.Count == 0)
+            return new List<(Vector3, Vector3)>();
+        var t = Math.Clamp(fractions.Average(), 0.01f, 0.49f);
+        return EdgeOffsetPreviewMulti(mesh, selected, t);
+    }
+
     private static List<(int A, int B)> BevelSingleEdge(MeshObject mesh,
         (int A, int B) singleEdge, float width, int segments,
         float profile)
