@@ -17,13 +17,39 @@ namespace AITool.Modeling3D;
 /// </summary>
 internal static class FluentTheme
 {
-    public static Brush ResourceBrush(string key, Color fallback)
+    public static Brush ResourceBrush(string key, Color fallback,
+        bool isDark = true)
     {
         try
         {
             var resources = Application.Current.Resources;
             if (resources.ContainsKey(key) && resources[key] is Brush brush)
                 return brush;
+            // Theme resources live in the theme dictionaries; a plain
+            // lookup on Application.Resources misses them.
+            foreach (var themeKey in new[]
+                     { isDark ? "Dark" : "Light", "Default" })
+            {
+                if (resources.ThemeDictionaries.TryGetValue(themeKey,
+                        out var dictObject) &&
+                    dictObject is ResourceDictionary dict &&
+                    dict.ContainsKey(key) && dict[key] is Brush themed)
+                    return themed;
+            }
+            foreach (var merged in resources.MergedDictionaries)
+            {
+                foreach (var themeKey in new[]
+                         { isDark ? "Dark" : "Light", "Default" })
+                {
+                    if (merged.ThemeDictionaries.TryGetValue(themeKey,
+                            out var dictObject) &&
+                        dictObject is ResourceDictionary dict &&
+                        dict.ContainsKey(key) && dict[key] is Brush themed)
+                        return themed;
+                }
+                if (merged.ContainsKey(key) && merged[key] is Brush brush2)
+                    return brush2;
+            }
         }
         catch
         {
@@ -35,23 +61,28 @@ internal static class FluentTheme
     public static Brush PanelBackground(bool isDark) => ResourceBrush(
         "LayerFillColorDefaultBrush",
         isDark ? Color.FromArgb(255, 51, 51, 51)
-               : Color.FromArgb(255, 243, 243, 243));
+               : Color.FromArgb(255, 243, 243, 243), isDark);
 
     public static Brush CardBackground(bool isDark) => ResourceBrush(
         "CardBackgroundFillColorDefaultBrush",
         isDark ? Color.FromArgb(255, 62, 62, 62)
-               : Color.FromArgb(255, 255, 255, 255));
+               : Color.FromArgb(255, 255, 255, 255), isDark);
 
     public static Brush CardStroke(bool isDark) => ResourceBrush(
         "CardStrokeColorDefaultBrush",
         isDark ? Color.FromArgb(40, 255, 255, 255)
-               : Color.FromArgb(35, 0, 0, 0));
+               : Color.FromArgb(35, 0, 0, 0), isDark);
 
-    /// <summary>Acrylic for floating viewport panels (transient surfaces).</summary>
+    /// <summary>
+    /// In-app acrylic for the floating viewport panels. WinUI 3's
+    /// AcrylicBrush only samples the host backdrop, so in-app acrylic
+    /// comes from the AcrylicInAppFillColorDefaultBrush theme
+    /// resource (resolved through the theme dictionaries above).
+    /// </summary>
     public static Brush OverlayBackground(bool isDark) => ResourceBrush(
         "AcrylicInAppFillColorDefaultBrush",
         isDark ? Color.FromArgb(215, 45, 45, 48)
-               : Color.FromArgb(215, 249, 249, 249));
+               : Color.FromArgb(215, 249, 249, 249), isDark);
 
     public static Brush PrimaryText(bool isDark) => ResourceBrush(
         "TextFillColorPrimaryBrush",
@@ -60,7 +91,7 @@ internal static class FluentTheme
     public static Brush SecondaryText(bool isDark) => ResourceBrush(
         "TextFillColorSecondaryBrush",
         isDark ? Color.FromArgb(255, 197, 197, 197)
-               : Color.FromArgb(255, 93, 93, 93));
+               : Color.FromArgb(255, 93, 93, 93), isDark);
 
     /// <summary>Selection / active accent, matching the viewport highlight.</summary>
     public static Brush Accent { get; } =

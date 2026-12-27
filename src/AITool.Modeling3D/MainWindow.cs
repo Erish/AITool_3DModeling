@@ -254,7 +254,20 @@ public sealed partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Opacity = 0.65,
         });
+        bar.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(content, 0);
         bar.Children.Add(content);
+
+        // Menu bar items live inside the title bar, right of the
+        // app name (no separate menu row).
+        var menuBar = BuildMenuBar();
+        menuBar.VerticalAlignment = VerticalAlignment.Center;
+        menuBar.Margin = new Thickness(16, 0, 0, 0);
+        Grid.SetColumn(menuBar, 1);
+        bar.Children.Add(menuBar);
         return bar;
     }
 
@@ -267,7 +280,6 @@ public sealed partial class MainWindow : Window
             IsTabStop = true,
         };
         _root.ActualThemeChanged += (_, _) => ApplyTheme();
-        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition
@@ -285,18 +297,13 @@ public sealed partial class MainWindow : Window
         _root.Children.Add(titleBar);
         SetTitleBar(titleBar);
 
-        var menuBar = BuildMenuBar();
-        Grid.SetRow(menuBar, 1);
-        Grid.SetColumnSpan(menuBar, 3);
-        _root.Children.Add(menuBar);
-
         var optionsBar = BuildOptionsBar();
-        Grid.SetRow(optionsBar, 2);
+        Grid.SetRow(optionsBar, 1);
         Grid.SetColumnSpan(optionsBar, 3);
         _root.Children.Add(optionsBar);
 
         var outlinerPanel = BuildOutlinerPanel();
-        Grid.SetRow(outlinerPanel, 3);
+        Grid.SetRow(outlinerPanel, 2);
         Grid.SetColumn(outlinerPanel, 0);
         _root.Children.Add(outlinerPanel);
 
@@ -328,12 +335,12 @@ public sealed partial class MainWindow : Window
             IsHitTestVisible = false,
             Child = _polygonCountText,
         });
-        Grid.SetRow(viewportHost, 3);
+        Grid.SetRow(viewportHost, 2);
         Grid.SetColumn(viewportHost, 1);
         _root.Children.Add(viewportHost);
 
         var sidePanel = BuildSidePanel();
-        Grid.SetRow(sidePanel, 3);
+        Grid.SetRow(sidePanel, 2);
         Grid.SetColumn(sidePanel, 2);
         _root.Children.Add(sidePanel);
 
@@ -354,7 +361,7 @@ public sealed partial class MainWindow : Window
             statusBar.Background = FluentTheme.PanelBackground(dark);
             statusBar.BorderBrush = FluentTheme.CardStroke(dark);
         });
-        Grid.SetRow(statusBar, 4);
+        Grid.SetRow(statusBar, 3);
         Grid.SetColumnSpan(statusBar, 3);
         _root.Children.Add(statusBar);
 
