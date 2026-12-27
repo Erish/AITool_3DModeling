@@ -172,6 +172,7 @@ public sealed partial class MainWindow : Window
         viewportHost.Children.Add(_viewportGrid);
         // Tools float over the left side of the viewport (Blender T-panel style).
         viewportHost.Children.Add(BuildToolbar());
+        viewportHost.Children.Add(BuildCreateMenu());
         _polygonCountText = new TextBlock
         {
             FontSize = 12,
@@ -318,7 +319,7 @@ public sealed partial class MainWindow : Window
         {
             Spacing = 4,
             Padding = new Thickness(6),
-            Width = 104,
+            Width = 124,
         };
         bar.Children.Add(new TextBlock { Text = "ツール", FontSize = 12 });
         foreach (var (tool, label) in new[]
@@ -344,11 +345,11 @@ public sealed partial class MainWindow : Window
 
         bar.Children.Add(new TextBlock
         {
-            Text = "作成",
+            Text = "メッシュ編集",
             FontSize = 12,
             Margin = new Thickness(0, 10, 0, 0),
         });
-        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        foreach (var (label, action) in MeshEditOperations())
         {
             var button = new Button
             {
@@ -357,9 +358,8 @@ public sealed partial class MainWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
             };
-            var captured = factory;
-            var capturedName = baseName;
-            button.Click += (_, _) => AddPrimitive(capturedName, captured);
+            var captured = action;
+            button.Click += (_, _) => captured();
             bar.Children.Add(button);
         }
 
@@ -384,6 +384,48 @@ public sealed partial class MainWindow : Window
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
+        };
+    }
+
+    private (string Label, Action Action)[] MeshEditOperations() => new[]
+    {
+        ("押し出し", (Action)(() => _ = ExtrudeAsync())),
+        ("インセット", (Action)(() => _ = InsetAsync())),
+        ("細分化", (Action)SubdivideActive),
+        ("法線反転", (Action)FlipActive),
+        ("三角化", (Action)TriangulateActive),
+        ("頂点マージ", (Action)(() => _ = MergeAsync())),
+        ("ミラー X", (Action)(() => MirrorActive(Axis.X))),
+        ("ミラー Z", (Action)(() => MirrorActive(Axis.Z))),
+        ("分離", (Action)SeparateSelectedFaces),
+        ("結合", (Action)CombineSelected),
+        ("原点を中心へ", (Action)CenterOriginActive),
+        ("複製 Ctrl+D", (Action)DuplicateSelected),
+    };
+
+    // Creation menu as a menu bar at the top of the viewport.
+    private Border BuildCreateMenu()
+    {
+        var createItem = new MenuBarItem { Title = "作成" };
+        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            var captured = factory;
+            var capturedName = baseName;
+            item.Click += (_, _) => AddPrimitive(capturedName, captured);
+            createItem.Items.Add(item);
+        }
+        var menuBar = new MenuBar { Background = new SolidColorBrush(Colors.Transparent) };
+        menuBar.Items.Add(createItem);
+        return new Border
+        {
+            Background = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(215, 45, 45, 48)),
+            CornerRadius = new CornerRadius(6),
+            Margin = new Thickness(8),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = menuBar,
         };
     }
 
@@ -428,7 +470,7 @@ public sealed partial class MainWindow : Window
 
     private Grid BuildSidePanel()
     {
-        // Page 1: properties. Page 2: material. Page 3: mesh editing.
+        // Page 1: properties. Page 2: material. Mesh editing is in the tool panel.
         var page1 = new StackPanel
         {
             Spacing = 6,
@@ -436,12 +478,6 @@ public sealed partial class MainWindow : Window
             Background = Brush(51, 51, 51),
         };
         var page2 = new StackPanel
-        {
-            Spacing = 6,
-            Padding = new Thickness(10),
-            Background = Brush(51, 51, 51),
-        };
-        var page3 = new StackPanel
         {
             Spacing = 6,
             Padding = new Thickness(10),
@@ -474,45 +510,6 @@ public sealed partial class MainWindow : Window
 
         _statsText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
         page1.Children.Add(_statsText);
-
-        page3.Children.Add(new TextBlock { Text = "メッシュ編集", FontSize = 13 });
-        var ops = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
-        ops.ColumnDefinitions.Add(new ColumnDefinition
-            { Width = new GridLength(1, GridUnitType.Star) });
-        ops.ColumnDefinitions.Add(new ColumnDefinition
-            { Width = new GridLength(1, GridUnitType.Star) });
-        var opButtons = new (string Label, Action Action)[]
-        {
-            ("押し出し", () => _ = ExtrudeAsync()),
-            ("インセット", () => _ = InsetAsync()),
-            ("細分化", SubdivideActive),
-            ("法線反転", FlipActive),
-            ("三角化", TriangulateActive),
-            ("頂点マージ", () => _ = MergeAsync()),
-            ("ミラー X", () => MirrorActive(Axis.X)),
-            ("ミラー Z", () => MirrorActive(Axis.Z)),
-            ("分離", SeparateSelectedFaces),
-            ("結合", CombineSelected),
-            ("原点を中心へ", CenterOriginActive),
-            ("複製 Ctrl+D", DuplicateSelected),
-        };
-        for (var i = 0; i < opButtons.Length; i++)
-        {
-            ops.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var (label, action) = opButtons[i];
-            var button = new Button
-            {
-                Content = label,
-                FontSize = 12,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            var captured = action;
-            button.Click += (_, _) => captured();
-            Grid.SetRow(button, i / 2);
-            Grid.SetColumn(button, i % 2);
-            ops.Children.Add(button);
-        }
-        page3.Children.Add(ops);
 
         // Page 2: material-related controls.
         page2.Children.Add(new TextBlock { Text = "マテリアル", FontSize = 13 });
@@ -564,12 +561,6 @@ public sealed partial class MainWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Visibility = Visibility.Collapsed,
         };
-        var page3Scroll = new ScrollViewer
-        {
-            Content = page3,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Visibility = Visibility.Collapsed,
-        };
 
         var page1Button = new ToggleButton
         {
@@ -584,27 +575,17 @@ public sealed partial class MainWindow : Window
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var page3Button = new ToggleButton
+        void ShowPage(bool first)
         {
-            Content = "メッシュ編集",
-            FontSize = 12,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        void ShowPage(int page)
-        {
-            page1Scroll.Visibility = page == 0
+            page1Scroll.Visibility = first
                 ? Visibility.Visible : Visibility.Collapsed;
-            page2Scroll.Visibility = page == 1
-                ? Visibility.Visible : Visibility.Collapsed;
-            page3Scroll.Visibility = page == 2
-                ? Visibility.Visible : Visibility.Collapsed;
-            page1Button.IsChecked = page == 0;
-            page2Button.IsChecked = page == 1;
-            page3Button.IsChecked = page == 2;
+            page2Scroll.Visibility = first
+                ? Visibility.Collapsed : Visibility.Visible;
+            page1Button.IsChecked = first;
+            page2Button.IsChecked = !first;
         }
-        page1Button.Click += (_, _) => ShowPage(0);
-        page2Button.Click += (_, _) => ShowPage(1);
-        page3Button.Click += (_, _) => ShowPage(2);
+        page1Button.Click += (_, _) => ShowPage(true);
+        page2Button.Click += (_, _) => ShowPage(false);
 
         var tabBar = new Grid
         {
@@ -616,14 +597,10 @@ public sealed partial class MainWindow : Window
             { Width = new GridLength(1, GridUnitType.Star) });
         tabBar.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
-        tabBar.ColumnDefinitions.Add(new ColumnDefinition
-            { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(page1Button, 0);
         Grid.SetColumn(page2Button, 1);
-        Grid.SetColumn(page3Button, 2);
         tabBar.Children.Add(page1Button);
         tabBar.Children.Add(page2Button);
-        tabBar.Children.Add(page3Button);
 
         var root = new Grid { Background = Brush(51, 51, 51) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -632,11 +609,9 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(tabBar, 0);
         Grid.SetRow(page1Scroll, 1);
         Grid.SetRow(page2Scroll, 1);
-        Grid.SetRow(page3Scroll, 1);
         root.Children.Add(tabBar);
         root.Children.Add(page1Scroll);
         root.Children.Add(page2Scroll);
-        root.Children.Add(page3Scroll);
         return root;
     }
 
