@@ -163,6 +163,12 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         Title = "AITool 3DModeling";
+        // Mica for the long-lived main window (ui-ux-pro-max WinUI
+        // guidance); custom title bar so it flows into the chrome.
+        SystemBackdrop = new MicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        AppWindow.TitleBar.PreferredHeightOption =
+            Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
         AppWindow.Resize(new SizeInt32(1440, 900));
         AppWindow.Closing += OnAppWindowClosing;
 
@@ -191,14 +197,77 @@ public sealed partial class MainWindow : Window
     private static SolidColorBrush Brush(byte r, byte g, byte b) =>
         new(Color.FromArgb(255, r, g, b));
 
+    // Theme-following chrome: actions re-run on ActualThemeChanged so
+    // panel/card colors track the system light/dark setting live.
+    private readonly List<Action<bool>> _themedActions = new();
+
+    private void Themed(Action<bool> apply)
+    {
+        _themedActions.Add(apply);
+        apply(_root?.ActualTheme == ElementTheme.Dark);
+    }
+
+    private void ApplyTheme()
+    {
+        var isDark = _root.ActualTheme == ElementTheme.Dark;
+        foreach (var apply in _themedActions) apply(isDark);
+    }
+
+    private static TextBlock SectionHeader(string text) => new()
+    {
+        Text = text,
+        FontSize = 13,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+    };
+
+    private Grid BuildTitleBar()
+    {
+        var bar = new Grid
+        {
+            Height = 48,
+            Padding = new Thickness(12, 0, 0, 0),
+        };
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var icon = MenuIcon(Icons.ModeObject);
+        icon.Width = 18;
+        icon.Height = 18;
+        icon.Foreground = FluentTheme.Accent;
+        content.Children.Add(icon);
+        content.Children.Add(new TextBlock
+        {
+            Text = "AITool 3DModeling",
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = "v" + typeof(MainWindow).Assembly.GetName().Version?
+                .ToString(3),
+            FontSize = 11,
+            FontFamily = FluentTheme.NumericFont,
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0.65,
+        });
+        bar.Children.Add(content);
+        return bar;
+    }
+
     private void BuildLayout()
     {
         _root = new Grid
         {
-            RequestedTheme = ElementTheme.Dark,
-            Background = Brush(43, 43, 43),
+            // Follow the system light/dark theme; Mica shows through.
+            RequestedTheme = ElementTheme.Default,
             IsTabStop = true,
         };
+        _root.ActualThemeChanged += (_, _) => ApplyTheme();
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition
@@ -210,18 +279,24 @@ public sealed partial class MainWindow : Window
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
         _root.KeyDown += OnKeyDown;
 
+        var titleBar = BuildTitleBar();
+        Grid.SetRow(titleBar, 0);
+        Grid.SetColumnSpan(titleBar, 3);
+        _root.Children.Add(titleBar);
+        SetTitleBar(titleBar);
+
         var menuBar = BuildMenuBar();
-        Grid.SetRow(menuBar, 0);
+        Grid.SetRow(menuBar, 1);
         Grid.SetColumnSpan(menuBar, 3);
         _root.Children.Add(menuBar);
 
         var optionsBar = BuildOptionsBar();
-        Grid.SetRow(optionsBar, 1);
+        Grid.SetRow(optionsBar, 2);
         Grid.SetColumnSpan(optionsBar, 3);
         _root.Children.Add(optionsBar);
 
         var outlinerPanel = BuildOutlinerPanel();
-        Grid.SetRow(outlinerPanel, 2);
+        Grid.SetRow(outlinerPanel, 3);
         Grid.SetColumn(outlinerPanel, 0);
         _root.Children.Add(outlinerPanel);
 
@@ -235,6 +310,7 @@ public sealed partial class MainWindow : Window
         _polygonCountText = new TextBlock
         {
             FontSize = 12,
+            FontFamily = FluentTheme.NumericFont,
             Foreground = new SolidColorBrush(Colors.White),
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
@@ -252,27 +328,33 @@ public sealed partial class MainWindow : Window
             IsHitTestVisible = false,
             Child = _polygonCountText,
         });
-        Grid.SetRow(viewportHost, 2);
+        Grid.SetRow(viewportHost, 3);
         Grid.SetColumn(viewportHost, 1);
         _root.Children.Add(viewportHost);
 
         var sidePanel = BuildSidePanel();
-        Grid.SetRow(sidePanel, 2);
+        Grid.SetRow(sidePanel, 3);
         Grid.SetColumn(sidePanel, 2);
         _root.Children.Add(sidePanel);
 
         _statusText = new TextBlock
         {
             FontSize = 12,
+            FontFamily = FluentTheme.NumericFont,
             Padding = new Thickness(10, 4, 10, 4),
             VerticalAlignment = VerticalAlignment.Center,
         };
         var statusBar = new Border
         {
-            Background = Brush(37, 37, 37),
+            BorderThickness = new Thickness(0, 1, 0, 0),
             Child = _statusText,
         };
-        Grid.SetRow(statusBar, 3);
+        Themed(dark =>
+        {
+            statusBar.Background = FluentTheme.PanelBackground(dark);
+            statusBar.BorderBrush = FluentTheme.CardStroke(dark);
+        });
+        Grid.SetRow(statusBar, 4);
         Grid.SetColumnSpan(statusBar, 3);
         _root.Children.Add(statusBar);
 
@@ -286,8 +368,8 @@ public sealed partial class MainWindow : Window
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             Padding = new Thickness(8, 4, 8, 4),
-            Background = Brush(51, 51, 51),
         };
+        Themed(dark => bar.Background = FluentTheme.PanelBackground(dark));
 
         bar.Children.Add(BuildToolButtons());
         bar.Children.Add(new TextBlock
@@ -309,6 +391,8 @@ public sealed partial class MainWindow : Window
                 Padding = new Thickness(7, 5, 7, 5),
             };
             ToolTipService.SetToolTip(button, $"{label} ({shortcut})");
+            Microsoft.UI.Xaml.Automation.AutomationProperties
+                .SetName(button, $"{label} ({shortcut})");
             var captured = mode;
             button.Click += (_, _) => SetComponentMode(captured);
             _modeButtons[mode] = button;
@@ -519,6 +603,8 @@ public sealed partial class MainWindow : Window
                 Padding = new Thickness(7, 5, 7, 5),
             };
             ToolTipService.SetToolTip(button, $"{label} ({shortcut})");
+            Microsoft.UI.Xaml.Automation.AutomationProperties
+                .SetName(button, $"{label} ({shortcut})");
             var captured = tool;
             button.Click += (_, _) => SelectTool(captured);
             _toolButtons[tool] = button;
@@ -752,11 +838,10 @@ public sealed partial class MainWindow : Window
             SyncLeftPanel();
         }, _leftPageButton);
         SyncLeftPanel();
-        return new Border
+        var border = new Border
         {
-            Background = new SolidColorBrush(
-                Windows.UI.Color.FromArgb(215, 45, 45, 48)),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
             Margin = new Thickness(8, 42, 8, 8),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Stretch,
@@ -767,6 +852,12 @@ public sealed partial class MainWindow : Window
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
         };
+        Themed(dark =>
+        {
+            border.Background = FluentTheme.OverlayBackground(dark);
+            border.BorderBrush = FluentTheme.CardStroke(dark);
+        });
+        return border;
     }
 
     // Tool settings panel on the right edge of the viewport, paired with
@@ -979,11 +1070,10 @@ public sealed partial class MainWindow : Window
                 _toolSettingsCollapsed = collapsed;
                 SyncToolSettings();
             });
-        return new Border
+        var border = new Border
         {
-            Background = new SolidColorBrush(
-                Windows.UI.Color.FromArgb(215, 45, 45, 48)),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
             Margin = new Thickness(8, 42, 8, 8),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Stretch,
@@ -994,6 +1084,12 @@ public sealed partial class MainWindow : Window
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
         };
+        Themed(dark =>
+        {
+            border.Background = FluentTheme.OverlayBackground(dark);
+            border.BorderBrush = FluentTheme.CardStroke(dark);
+        });
+        return border;
     }
 
     private StackPanel SnapRow(string label, float initial, Action<float> apply)
@@ -1240,7 +1336,7 @@ public sealed partial class MainWindow : Window
         _outliner = new ListView
         {
             SelectionMode = ListViewSelectionMode.Extended,
-            Background = Brush(43, 43, 43),
+            Background = new SolidColorBrush(Colors.Transparent),
         };
         _outliner.SelectionChanged += OnOutlinerSelectionChanged;
 
@@ -1248,7 +1344,7 @@ public sealed partial class MainWindow : Window
         {
             SelectionMode = ListViewSelectionMode.Single,
             IsItemClickEnabled = true,
-            Background = Brush(43, 43, 43),
+            Background = new SolidColorBrush(Colors.Transparent),
         };
         _historyList.ItemClick += (_, e) =>
         {
@@ -1347,7 +1443,6 @@ public sealed partial class MainWindow : Window
 
         var panel = new Grid
         {
-            Background = Brush(51, 51, 51),
             Padding = new Thickness(10),
             RowSpacing = 6,
         };
@@ -1360,6 +1455,7 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(tabBar);
         panel.Children.Add(outlinerPage);
         panel.Children.Add(historyPage);
+        Themed(dark => panel.Background = FluentTheme.PanelBackground(dark));
         return panel;
     }
 
@@ -1381,7 +1477,7 @@ public sealed partial class MainWindow : Window
                 Text = $"{i}. {entries[i]}",
                 FontSize = 12,
                 Foreground = isCurrent
-                    ? Brush(255, 170, 60)
+                    ? Brush(240, 140, 40)
                     : isFuture ? Brush(140, 140, 140) : Brush(230, 230, 230),
             };
             _historyList.Items.Add(new ListViewItem
@@ -1427,22 +1523,19 @@ public sealed partial class MainWindow : Window
         {
             Spacing = 6,
             Padding = new Thickness(10),
-            Background = Brush(51, 51, 51),
         };
         var page2 = new StackPanel
         {
             Spacing = 6,
             Padding = new Thickness(10),
-            Background = Brush(51, 51, 51),
         };
         var page3 = new StackPanel
         {
             Spacing = 6,
             Padding = new Thickness(10),
-            Background = Brush(51, 51, 51),
         };
 
-        _propertiesHeader = new TextBlock { Text = "プロパティ", FontSize = 13 };
+        _propertiesHeader = SectionHeader("プロパティ");
         page1.Children.Add(_propertiesHeader);
 
         // Object properties (object mode / nothing selected).
@@ -1489,10 +1582,10 @@ public sealed partial class MainWindow : Window
         BuildMaterialPanel(page2);
 
         // Page 3: modifier stack (non-destructive, evaluated in order).
-        page3.Children.Add(new TextBlock
-            { Text = "モディファイア", FontSize = 13 });
+        page3.Children.Add(SectionHeader("モディファイア"));
         var addMirror = new Button
         {
+            Style = FluentTheme.AccentButtonStyle,
             Content = "ミラーを追加",
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -1505,6 +1598,7 @@ public sealed partial class MainWindow : Window
         page3.Children.Add(addMirror);
         var addSmooth = new Button
         {
+            Style = FluentTheme.AccentButtonStyle,
             Content = "スムージングを追加",
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -1575,7 +1669,6 @@ public sealed partial class MainWindow : Window
         {
             ColumnSpacing = 4,
             Padding = new Thickness(8, 8, 8, 0),
-            Background = Brush(51, 51, 51),
         };
         for (var i = 0; i < 3; i++)
         {
@@ -1589,7 +1682,16 @@ public sealed partial class MainWindow : Window
         tabBar.Children.Add(page2Button);
         tabBar.Children.Add(page3Button);
 
-        var root = new Grid { Background = Brush(51, 51, 51) };
+        var root = new Grid();
+        Themed(dark =>
+        {
+            var panel = FluentTheme.PanelBackground(dark);
+            root.Background = panel;
+            tabBar.Background = panel;
+            page1.Background = panel;
+            page2.Background = panel;
+            page3.Background = panel;
+        });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition
             { Height = new GridLength(1, GridUnitType.Star) });
@@ -2213,8 +2315,14 @@ public sealed partial class MainWindow : Window
             {
                 Spacing = 4,
                 Padding = new Thickness(8),
-                Background = Brush(62, 62, 62),
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
             };
+            Themed(dark =>
+            {
+                card.Background = FluentTheme.CardBackground(dark);
+                card.BorderBrush = FluentTheme.CardStroke(dark);
+            });
             var header = new Grid { ColumnSpacing = 4 };
             header.ColumnDefinitions.Add(new ColumnDefinition
                 { Width = new GridLength(1, GridUnitType.Star) });

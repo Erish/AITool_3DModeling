@@ -147,7 +147,14 @@ public sealed partial class MainWindow
         {
             ColumnSpacing = 6,
             Padding = new Thickness(4, 2, 4, 2),
-            Background = selected ? Brush(80, 80, 88) : Brush(62, 62, 62),
+            CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(1),
+            BorderBrush = selected
+                ? FluentTheme.Accent
+                : FluentTheme.CardStroke(
+                    _root.ActualTheme == ElementTheme.Dark),
+            Background = FluentTheme.CardBackground(
+                _root.ActualTheme == ElementTheme.Dark),
         };
         row.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(20) });
