@@ -41,10 +41,23 @@ internal sealed class GpuRenderer : IDisposable
         OverlayLines,       // no depth test, positions already in clip space
     }
 
-    internal sealed class Batch
+    internal sealed class Batch : IDisposable
     {
         public BatchKind Kind;
         public List<GpuVertex> Vertices = new();
+
+        // Cached GPU vertex buffer: a batch shared by several panes
+        // (QuadView) is uploaded once and drawn from the same buffer.
+        internal ID3D11Buffer? Buffer;
+        internal int BufferCapacity;
+        internal int UploadedCount = -1;
+
+        public void Dispose()
+        {
+            Buffer?.Dispose();
+            Buffer = null;
+            UploadedCount = -1;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -86,12 +99,15 @@ internal sealed class GpuRenderer : IDisposable
             return output;
         }
 
-        float4 PSMain(VSOutput input) : SV_Target
+        float4 PSMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)
+            : SV_Target
         {
             float3 color = input.Color.rgb;
             if (LightDirection.w > 0.5)
             {
-                float3 normal = normalize(input.Normal);
+                // Two-sided lighting on the GPU (no per-camera CPU flip).
+                float3 normal = normalize(input.Normal) *
+                    (isFrontFace ? 1.0 : -1.0);
                 float diffuse = max(dot(normal, normalize(LightDirection.xyz)), 0.0);
                 color *= Params.x + Params.y * diffuse;
             }
@@ -105,8 +121,6 @@ internal sealed class GpuRenderer : IDisposable
     private ID3D11PixelShader _pixelShader = null!;
     private ID3D11InputLayout _inputLayout = null!;
     private ID3D11Buffer _constantBuffer = null!;
-    private ID3D11Buffer? _vertexBuffer;
-    private int _vertexBufferCapacity;
     private ID3D11RasterizerState _rasterizerCullNone = null!;
     private ID3D11RasterizerState _rasterizerCullBack = null!;
     private ID3D11DepthStencilState _depthDefault = null!;
@@ -468,8 +482,8 @@ internal sealed class GpuRenderer : IDisposable
                     batch.Kind is BatchKind.Lines or BatchKind.OverlayLines
                         ? PrimitiveTopology.LineList
                         : PrimitiveTopology.TriangleList);
-                _renderer.UploadVertices(batch.Vertices);
-                context.IASetVertexBuffer(0, _renderer._vertexBuffer,
+                context.IASetVertexBuffer(0,
+                    _renderer.UploadVertices(batch),
                     (uint)Marshal.SizeOf<GpuVertex>());
                 context.Draw((uint)batch.Vertices.Count, 0);
             }
@@ -506,20 +520,23 @@ internal sealed class GpuRenderer : IDisposable
         }
     }
 
-    private void UploadVertices(List<GpuVertex> vertices)
+    private ID3D11Buffer UploadVertices(Batch batch)
     {
+        var vertices = batch.Vertices;
+        if (batch.Buffer != null && batch.UploadedCount == vertices.Count)
+            return batch.Buffer; // already uploaded (shared across panes)
         var stride = Marshal.SizeOf<GpuVertex>();
-        if (_vertexBuffer == null || _vertexBufferCapacity < vertices.Count)
+        if (batch.Buffer == null || batch.BufferCapacity < vertices.Count)
         {
-            _vertexBuffer?.Dispose();
-            _vertexBufferCapacity = Math.Max(4096, vertices.Count * 2);
-            _vertexBuffer = _device.CreateBuffer(new BufferDescription(
-                (uint)(_vertexBufferCapacity * stride),
+            batch.Buffer?.Dispose();
+            batch.BufferCapacity = Math.Max(4096, vertices.Count * 2);
+            batch.Buffer = _device.CreateBuffer(new BufferDescription(
+                (uint)(batch.BufferCapacity * stride),
                 BindFlags.VertexBuffer,
                 ResourceUsage.Dynamic,
                 CpuAccessFlags.Write));
         }
-        var mapped = _context.Map(_vertexBuffer, MapMode.WriteDiscard);
+        var mapped = _context.Map(batch.Buffer, MapMode.WriteDiscard);
         try
         {
             var destination = mapped.AsSpan<GpuVertex>(vertices.Count);
@@ -528,13 +545,14 @@ internal sealed class GpuRenderer : IDisposable
         }
         finally
         {
-            _context.Unmap(_vertexBuffer, 0);
+            _context.Unmap(batch.Buffer, 0);
         }
+        batch.UploadedCount = vertices.Count;
+        return batch.Buffer;
     }
 
     public void Dispose()
     {
-        _vertexBuffer?.Dispose();
         _blendAlpha?.Dispose();
         _blendOpaque?.Dispose();
         _depthDisabled?.Dispose();

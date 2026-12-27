@@ -415,14 +415,26 @@ public sealed partial class MainWindow
                 ? $"警告: {_gpu.DeviceInfo} で描画しています（GPUが使われていません）"
                 : $"描画デバイス: {_gpu.DeviceInfo}");
         }
-        foreach (var pane in _panes.Values)
+        // World-space geometry is identical for every pane: build it once
+        // and share it (QuadView previously rebuilt and re-uploaded the
+        // whole scene four times per frame on the CPU).
+        var shared = BuildSharedBatches();
+        try
         {
-            if (pane.Border.Visibility != Visibility.Visible) continue;
-            DrawPane(pane);
+            foreach (var pane in _panes.Values)
+            {
+                if (pane.Border.Visibility != Visibility.Visible) continue;
+                DrawPane(pane, shared);
+            }
+        }
+        finally
+        {
+            foreach (var batch in shared) batch.Dispose();
         }
     }
 
-    private void DrawPane(ViewPane pane)
+    private void DrawPane(ViewPane pane,
+        List<GpuRenderer.Batch> shared)
     {
         var width = pane.Overlay.ActualWidth;
         var height = pane.Overlay.ActualHeight;
@@ -440,9 +452,18 @@ public sealed partial class MainWindow
             return;
         }
         var cam = GetCamera(pane.Kind, width, height);
-        var batches = BuildBatches(cam, pane.Kind);
-        pane.Surface.Draw(cam.ViewProjection, batches, _backfaceCulling,
-            new Vector4(0.18f, 0.18f, 0.19f, 1f));
+        var overlays = BuildOverlayBatches(cam, pane.Kind);
+        try
+        {
+            var batches = new List<GpuRenderer.Batch>(shared);
+            batches.AddRange(overlays);
+            pane.Surface.Draw(cam.ViewProjection, batches, _backfaceCulling,
+                new Vector4(0.18f, 0.18f, 0.19f, 1f));
+        }
+        finally
+        {
+            foreach (var batch in overlays) batch.Dispose();
+        }
     }
 
     private readonly record struct Rgb(double R, double G, double B)
@@ -454,18 +475,16 @@ public sealed partial class MainWindow
             new((float)R, (float)G, (float)B, (float)alpha);
     }
 
-    private List<GpuRenderer.Batch> BuildBatches(Camera cam, ViewKind view)
+    // World-space batches shared by all panes (built once per frame).
+    private List<GpuRenderer.Batch> BuildSharedBatches()
     {
+        _activeWorldVertices = null;
         var background = new GpuRenderer.Batch
             { Kind = GpuRenderer.BatchKind.OverlayTriangles };
         var lit = new GpuRenderer.Batch { Kind = GpuRenderer.BatchKind.LitTriangles };
         var highlight = new GpuRenderer.Batch
             { Kind = GpuRenderer.BatchKind.HighlightTriangles };
         var lines = new GpuRenderer.Batch { Kind = GpuRenderer.BatchKind.Lines };
-        var overlayLines = new GpuRenderer.Batch
-            { Kind = GpuRenderer.BatchKind.OverlayLines };
-        var overlayTriangles = new GpuRenderer.Batch
-            { Kind = GpuRenderer.BatchKind.OverlayTriangles };
 
         // Background gradient (clip-space quad).
         var topColor = new Vector4(0.30f, 0.30f, 0.32f, 1f);
@@ -487,6 +506,7 @@ public sealed partial class MainWindow
                 .Select(n => obj.TransformDirection(n)).ToArray();
             var selected = _selectedObjects.Contains(obj.Id);
             var isActive = obj.Id == _activeObjectId;
+            if (isActive) _activeWorldVertices = worldVertices;
 
             var baseColor = _shading switch
             {
@@ -503,16 +523,13 @@ public sealed partial class MainWindow
                 var face = obj.Faces[faceIndex];
                 if (face.Length < 3) continue;
                 var faceNormal = obj.TransformDirection(obj.FaceNormalLocal(faceIndex));
-                var facing = Vector3.Dot(faceNormal,
-                    Vector3.Normalize(cam.Eye - worldVertices[face[0]]));
-                var normalSign = facing < 0 && !_backfaceCulling ? -1f : 1f;
                 for (var i = 1; i + 1 < face.Length; i++)
                 {
                     foreach (var index in new[] { face[0], face[i], face[i + 1] })
                     {
-                        var normal = (obj.SmoothShading
+                        var normal = obj.SmoothShading
                             ? vertexNormals[index]
-                            : faceNormal) * normalSign;
+                            : faceNormal;
                         lit.Vertices.Add(new GpuRenderer.GpuVertex(
                             worldVertices[index], normal, color));
                     }
@@ -550,36 +567,69 @@ public sealed partial class MainWindow
                         worldVertices[a], Vector3.UnitY, lineColor));
                     lines.Vertices.Add(new GpuRenderer.GpuVertex(
                         worldVertices[b], Vector3.UnitY, lineColor));
-                    if (isSelectedEdge)
+                }
+            }
+
+        }
+
+        return new List<GpuRenderer.Batch>
+        {
+            background, lit, highlight, lines,
+        };
+    }
+
+    private Vector3[]? _activeWorldVertices;
+
+    // Per-pane screen-space overlays (grid, component points, gizmo,
+    // previews, box selection). Small compared with the shared geometry.
+    private List<GpuRenderer.Batch> BuildOverlayBatches(Camera cam,
+        ViewKind view)
+    {
+        var gridLines = new GpuRenderer.Batch
+            { Kind = GpuRenderer.BatchKind.Lines };
+        var overlayLines = new GpuRenderer.Batch
+            { Kind = GpuRenderer.BatchKind.OverlayLines };
+        var overlayTriangles = new GpuRenderer.Batch
+            { Kind = GpuRenderer.BatchKind.OverlayTriangles };
+
+        if (_showGrid) AddGrid(gridLines, view);
+
+        if (ActiveObject is { } active && _activeWorldVertices is { } world)
+        {
+            if (_mode == ComponentMode.Edge)
+            {
+                // Thicken selected edges with screen-space overlay lines.
+                foreach (var (a, b) in _selectedEdges)
+                {
+                    if (a < world.Length && b < world.Length)
                     {
-                        // Thicken selected edges with a screen-space overlay line.
-                        AddOverlayLine(overlayLines, cam,
-                            worldVertices[a], worldVertices[b],
+                        AddOverlayLine(overlayLines, cam, world[a], world[b],
                             new Rgb(1, 0.55, 0.1).ToVector4());
                     }
                 }
             }
-
-            if (isActive && _mode == ComponentMode.Vertex)
+            else if (_mode == ComponentMode.Vertex)
             {
-                for (var i = 0; i < worldVertices.Length; i++)
+                for (var i = 0; i < world.Length; i++)
                 {
-                    if (Project(cam, worldVertices[i]) is not { } p) continue;
+                    if (Project(cam, world[i]) is not { } point) continue;
                     var pointColor = _selectedVertices.Contains(i)
                         ? new Rgb(1, 0.55, 0.1)
                         : new Rgb(0.1, 0.1, 0.1);
-                    AddOverlaySquare(overlayTriangles, cam, p.X, p.Y,
+                    AddOverlaySquare(overlayTriangles, cam, point.X, point.Y,
                         _selectedVertices.Contains(i) ? 4 : 3,
                         pointColor.ToVector4());
                 }
             }
-            else if (isActive && _mode == ComponentMode.Face)
+            else if (_mode == ComponentMode.Face)
             {
-                for (var i = 0; i < obj.Faces.Count; i++)
+                for (var i = 0; i < active.Faces.Count; i++)
                 {
-                    var center = obj.TransformPoint(obj.FaceCenterLocal(i));
-                    if (Project(cam, center) is not { } p) continue;
-                    AddOverlaySquare(overlayTriangles, cam, p.X, p.Y, 2,
+                    var center = active.TransformPoint(
+                        active.FaceCenterLocal(i));
+                    if (Project(cam, center) is not { } point) continue;
+                    AddOverlaySquare(overlayTriangles, cam, point.X, point.Y,
+                        2,
                         (_selectedFaces.Contains(i)
                             ? new Rgb(1, 0.55, 0.1)
                             : new Rgb(0.15, 0.15, 0.15)).ToVector4());
@@ -587,7 +637,6 @@ public sealed partial class MainWindow
             }
         }
 
-        if (_showGrid) AddGrid(lines, view);
         AddGizmo(cam, overlayLines, overlayTriangles);
         if (_edgeLoopMode && _edgeLoopEdge is { } loopEdge &&
             ActiveObject is { } loopObject)
@@ -625,7 +674,7 @@ public sealed partial class MainWindow
 
         return new List<GpuRenderer.Batch>
         {
-            background, lit, highlight, lines, overlayTriangles, overlayLines,
+            gridLines, overlayTriangles, overlayLines,
         };
     }
 
