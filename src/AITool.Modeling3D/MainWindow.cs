@@ -100,7 +100,6 @@ public sealed partial class MainWindow : Window
     private TextBlock _statusText = null!;
     private TextBlock _statsText = null!;
     private TextBlock _polygonCountText = null!;
-    private TextBlock _materialNameText = null!;
     private TextBox _nameBox = null!;
     private readonly NumberBox[] _positionBoxes = new NumberBox[3];
     private readonly NumberBox[] _rotationBoxes = new NumberBox[3];
@@ -906,44 +905,8 @@ public sealed partial class MainWindow : Window
         _statsText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
         page1.Children.Add(_statsText);
 
-        // Page 2: material-related controls.
-        page2.Children.Add(new TextBlock { Text = "マテリアル", FontSize = 13 });
-        _materialNameText = new TextBlock { FontSize = 12 };
-        page2.Children.Add(_materialNameText);
-        var materialRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(0, 6, 0, 0),
-        };
-        materialRow.Children.Add(new TextBlock
-        {
-            Text = "マテリアル色:",
-            VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 12,
-        });
-        _materialSwatch = new Border
-        {
-            Width = 44,
-            Height = 24,
-            BorderBrush = Brush(120, 120, 120),
-            BorderThickness = new Thickness(1),
-        };
-        _materialSwatch.PointerPressed += (_, _) => ShowMaterialColorPicker();
-        materialRow.Children.Add(_materialSwatch);
-        page2.Children.Add(materialRow);
-
-        _smoothToggle = new ToggleSwitch
-        {
-            Header = "スムーズシェーディング",
-            FontSize = 12,
-        };
-        _smoothToggle.Toggled += (_, _) =>
-        {
-            if (_refreshingPanel || ActiveObject is not { } obj || obj.Locked) return;
-            Execute(() => obj.SmoothShading = _smoothToggle.IsOn);
-        };
-        page2.Children.Add(_smoothToggle);
+        // Page 2: material library / slots / assignment.
+        BuildMaterialPanel(page2);
 
         // Page 3: modifier stack (non-destructive, evaluated in order).
         page3.Children.Add(new TextBlock
@@ -1288,12 +1251,7 @@ public sealed partial class MainWindow : Window
             SetBoxes(_scaleBoxes, obj?.Scale ?? Vector3.One);
             foreach (var box in _positionBoxes.Concat(_rotationBoxes).Concat(_scaleBoxes))
                 box.IsEnabled = obj != null;
-            _materialSwatch.Background = obj == null
-                ? Brush(80, 80, 80)
-                : new SolidColorBrush(Color.FromArgb(255,
-                    (byte)(Math.Clamp(obj.Material.R, 0, 1) * 255),
-                    (byte)(Math.Clamp(obj.Material.G, 0, 1) * 255),
-                    (byte)(Math.Clamp(obj.Material.B, 0, 1) * 255)));
+            RefreshMaterialPanel(obj);
             _smoothToggle.IsOn = obj?.SmoothShading ?? false;
             _smoothToggle.IsEnabled = obj != null;
             var totalVertices = _scene.Objects.Sum(o => o.Vertices.Count);
@@ -1303,10 +1261,6 @@ public sealed partial class MainWindow : Window
                 $"三角形: {totalTriangles}\n座標系: Unity (Y-up 左手系, m)";
             if (_polygonCountText != null)
                 _polygonCountText.Text = $"総ポリゴン数: {totalTriangles:N0} 三角";
-            if (_materialNameText != null)
-                _materialNameText.Text = obj == null
-                    ? "マテリアル: (未選択)"
-                    : $"マテリアル: {obj.Material.Name}";
             RefreshModifierPanel(obj);
         }
         finally
@@ -1493,21 +1447,22 @@ public sealed partial class MainWindow : Window
 
     private void ShowMaterialColorPicker()
     {
-        if (ActiveObject is not { } obj || obj.Locked) return;
+        if (SelectedMaterial is not { } material) return;
         var picker = new ColorPicker
         {
             Color = Color.FromArgb(255,
-                (byte)(Math.Clamp(obj.Material.R, 0, 1) * 255),
-                (byte)(Math.Clamp(obj.Material.G, 0, 1) * 255),
-                (byte)(Math.Clamp(obj.Material.B, 0, 1) * 255)),
+                (byte)(Math.Clamp(material.R, 0, 1) * 255),
+                (byte)(Math.Clamp(material.G, 0, 1) * 255),
+                (byte)(Math.Clamp(material.B, 0, 1) * 255)),
             IsAlphaEnabled = false,
         };
         var flyout = new Flyout { Content = picker };
         picker.ColorChanged += (_, args) =>
         {
-            obj.Material.R = args.NewColor.R / 255.0;
-            obj.Material.G = args.NewColor.G / 255.0;
-            obj.Material.B = args.NewColor.B / 255.0;
+            material.R = args.NewColor.R / 255.0;
+            material.G = args.NewColor.G / 255.0;
+            material.B = args.NewColor.B / 255.0;
+            _scene.EnsureMaterials();
             _dirty = true;
             RefreshProperties();
             RenderViewport();

@@ -26,12 +26,14 @@ public enum Axis
 
 public sealed class MaterialDef
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Material";
     public double R { get; set; } = 0.8;
     public double G { get; set; } = 0.8;
     public double B { get; set; } = 0.8;
 
-    public MaterialDef Clone() => new() { Name = Name, R = R, G = G, B = B };
+    public MaterialDef Clone() =>
+        new() { Id = Id, Name = Name, R = R, G = G, B = B };
 }
 
 public sealed class MeshObject
@@ -55,7 +57,34 @@ public sealed class MeshObject
     /// <summary>Per-vertex UVs; empty when the mesh has none.</summary>
     public List<Vector2> Uvs { get; set; } = new();
 
+    /// <summary>Legacy single material; kept in sync with slot 0.</summary>
     public MaterialDef Material { get; set; } = new();
+
+    /// <summary>Material slots (Blender-style): library material ids.</summary>
+    public List<Guid> MaterialSlots { get; set; } = new();
+
+    /// <summary>Per-face material slot index (parallel to Faces).</summary>
+    public List<int> FaceMaterialSlots { get; set; } = new();
+
+    /// <summary>Slot index for a face, clamped to the available slots.</summary>
+    public int FaceSlot(int faceIndex)
+    {
+        if (MaterialSlots.Count == 0) return 0;
+        var slot = faceIndex < FaceMaterialSlots.Count
+            ? FaceMaterialSlots[faceIndex] : 0;
+        return Math.Clamp(slot, 0, MaterialSlots.Count - 1);
+    }
+
+    /// <summary>Assigns a slot to the given faces (pads as needed).</summary>
+    public void AssignSlotToFaces(int slot, IEnumerable<int> faceIndices)
+    {
+        while (FaceMaterialSlots.Count < Faces.Count)
+            FaceMaterialSlots.Add(0);
+        foreach (var i in faceIndices)
+        {
+            if (i >= 0 && i < Faces.Count) FaceMaterialSlots[i] = slot;
+        }
+    }
     public bool Visible { get; set; } = true;
     public bool SmoothShading { get; set; }
 
@@ -76,6 +105,8 @@ public sealed class MeshObject
         Faces = Faces.Select(f => (int[])f.Clone()).ToList(),
         Uvs = new List<Vector2>(Uvs),
         Material = Material.Clone(),
+        MaterialSlots = new List<Guid>(MaterialSlots),
+        FaceMaterialSlots = new List<int>(FaceMaterialSlots),
         Visible = Visible,
         SmoothShading = SmoothShading,
         Locked = Locked,
@@ -199,11 +230,96 @@ public sealed class SceneDocument
     public string Name { get; set; } = "Untitled";
     public List<MeshObject> Objects { get; set; } = new();
 
+    /// <summary>Scene material library; objects reference these by id.</summary>
+    public List<MaterialDef> Materials { get; set; } = new();
+
     public SceneDocument Clone() => new()
     {
         Name = Name,
         Objects = Objects.Select(o => o.Clone()).ToList(),
+        Materials = Materials.Select(m => m.Clone()).ToList(),
     };
+
+    public MaterialDef? FindMaterial(Guid id) =>
+        Materials.FirstOrDefault(m => m.Id == id);
+
+    public string UniqueMaterialName(string baseName)
+    {
+        if (Materials.All(m => m.Name != baseName)) return baseName;
+        for (var i = 1; ; i++)
+        {
+            var candidate = $"{baseName}{i}";
+            if (Materials.All(m => m.Name != candidate)) return candidate;
+        }
+    }
+
+    /// <summary>Creates a library material and returns it.</summary>
+    public MaterialDef CreateMaterial(string baseName = "Material",
+        double r = 0.8, double g = 0.8, double b = 0.8)
+    {
+        var material = new MaterialDef
+        {
+            Name = UniqueMaterialName(baseName),
+            R = r, G = g, B = b,
+        };
+        Materials.Add(material);
+        return material;
+    }
+
+    /// <summary>
+    /// Migrates legacy single-material objects into the library/slot
+    /// model and repairs slot references. Safe to call repeatedly.
+    /// </summary>
+    public void EnsureMaterials()
+    {
+        foreach (var obj in Objects)
+        {
+            if (obj.MaterialSlots.Count == 0)
+            {
+                var existing = FindMaterial(obj.Material.Id)
+                    ?? Materials.FirstOrDefault(m =>
+                        m.Name == obj.Material.Name &&
+                        m.R == obj.Material.R && m.G == obj.Material.G &&
+                        m.B == obj.Material.B);
+                if (existing == null)
+                {
+                    existing = obj.Material.Clone();
+                    existing.Name = UniqueMaterialName(existing.Name);
+                    Materials.Add(existing);
+                }
+                obj.MaterialSlots.Add(existing.Id);
+            }
+            // Drop slots pointing at deleted materials (keep at least one).
+            obj.MaterialSlots.RemoveAll(id => FindMaterial(id) == null);
+            if (obj.MaterialSlots.Count == 0)
+            {
+                var material = CreateMaterial(obj.Material.Name,
+                    obj.Material.R, obj.Material.G, obj.Material.B);
+                obj.MaterialSlots.Add(material.Id);
+            }
+            while (obj.FaceMaterialSlots.Count < obj.Faces.Count)
+                obj.FaceMaterialSlots.Add(0);
+            for (var i = 0; i < obj.FaceMaterialSlots.Count; i++)
+            {
+                obj.FaceMaterialSlots[i] = Math.Clamp(
+                    obj.FaceMaterialSlots[i], 0, obj.MaterialSlots.Count - 1);
+            }
+            // Keep the legacy field in sync with slot 0.
+            if (FindMaterial(obj.MaterialSlots[0]) is { } slot0)
+                obj.Material = slot0.Clone();
+        }
+    }
+
+    /// <summary>Material of an object's slot (falls back to legacy).</summary>
+    public MaterialDef SlotMaterial(MeshObject obj, int slot)
+    {
+        if (slot >= 0 && slot < obj.MaterialSlots.Count &&
+            FindMaterial(obj.MaterialSlots[slot]) is { } material)
+        {
+            return material;
+        }
+        return obj.Material;
+    }
 
     public MeshObject? Find(Guid id) => Objects.FirstOrDefault(o => o.Id == id);
 

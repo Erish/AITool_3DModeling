@@ -18,6 +18,14 @@ public static class ProjectFile
         public int Version { get; set; } = 1;
         public string Name { get; set; } = "Untitled";
         public List<ObjectDto> Objects { get; set; } = new();
+        public List<MaterialDto> Materials { get; set; } = new();
+    }
+
+    private sealed class MaterialDto
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "Material";
+        public double[] Color { get; set; } = { 0.8, 0.8, 0.8 };
     }
 
     private sealed class ObjectDto
@@ -35,6 +43,8 @@ public static class ProjectFile
         public bool SmoothShading { get; set; }
         public bool Locked { get; set; }
         public List<ModifierDto> Modifiers { get; set; } = new();
+        public List<string> MaterialSlots { get; set; } = new();
+        public List<int> FaceMaterialSlots { get; set; } = new();
     }
 
     private sealed class ModifierDto
@@ -55,9 +65,16 @@ public static class ProjectFile
 
     public static string SaveToString(SceneDocument scene)
     {
+        scene.EnsureMaterials();
         var dto = new ProjectDto
         {
             Name = scene.Name,
+            Materials = scene.Materials.Select(m => new MaterialDto
+            {
+                Id = m.Id.ToString(),
+                Name = m.Name,
+                Color = new[] { m.R, m.G, m.B },
+            }).ToList(),
             Objects = scene.Objects.Select(o => new ObjectDto
             {
                 Name = o.Name,
@@ -74,6 +91,9 @@ public static class ProjectFile
                 SmoothShading = o.SmoothShading,
                 Locked = o.Locked,
                 Modifiers = o.Modifiers.Select(ToDto).ToList(),
+                MaterialSlots = o.MaterialSlots
+                    .Select(id => id.ToString()).ToList(),
+                FaceMaterialSlots = new List<int>(o.FaceMaterialSlots),
             }).ToList(),
         };
         return JsonSerializer.Serialize(dto, Options);
@@ -83,7 +103,18 @@ public static class ProjectFile
     {
         var dto = JsonSerializer.Deserialize<ProjectDto>(json, Options)
             ?? throw new InvalidDataException("プロジェクトファイルを読み込めませんでした。");
-        var scene = new SceneDocument { Name = dto.Name };
+        var scene = new SceneDocument
+        {
+            Name = dto.Name,
+            Materials = dto.Materials.Select(m => new MaterialDef
+            {
+                Id = Guid.TryParse(m.Id, out var id) ? id : Guid.NewGuid(),
+                Name = m.Name,
+                R = m.Color.ElementAtOrDefault(0),
+                G = m.Color.ElementAtOrDefault(1),
+                B = m.Color.ElementAtOrDefault(2),
+            }).ToList(),
+        };
         foreach (var o in dto.Objects)
         {
             scene.Objects.Add(new MeshObject
@@ -108,8 +139,14 @@ public static class ProjectFile
                 Locked = o.Locked,
                 Modifiers = o.Modifiers.Select(FromDto)
                     .Where(m => m != null).Cast<MeshModifier>().ToList(),
+                MaterialSlots = o.MaterialSlots
+                    .Select(id => Guid.TryParse(id, out var guid)
+                        ? guid : Guid.Empty)
+                    .Where(guid => guid != Guid.Empty).ToList(),
+                FaceMaterialSlots = new List<int>(o.FaceMaterialSlots),
             });
         }
+        scene.EnsureMaterials();
         return scene;
     }
 

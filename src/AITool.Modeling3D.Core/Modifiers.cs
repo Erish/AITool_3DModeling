@@ -26,6 +26,9 @@ public sealed class EvaluatedMesh
     public List<int[]> Faces { get; set; } = new();
     public List<Vector2> Uvs { get; set; } = new();
 
+    /// <summary>Per-face material slot index (parallel to Faces).</summary>
+    public List<int> FaceMaterialSlots { get; set; } = new();
+
     public int TriangleCount => Faces.Sum(f => Math.Max(0, f.Length - 2));
 
     public EvaluatedMesh Clone() => new()
@@ -33,6 +36,7 @@ public sealed class EvaluatedMesh
         Vertices = new List<Vector3>(Vertices),
         Faces = Faces.Select(f => (int[])f.Clone()).ToList(),
         Uvs = new List<Vector2>(Uvs),
+        FaceMaterialSlots = new List<int>(FaceMaterialSlots),
     };
 
     public Vector3 FaceNormal(int faceIndex)
@@ -133,12 +137,16 @@ public sealed class MirrorModifier : MeshModifier
         foreach (var v in input.Vertices) result.Vertices.Add(Reflect(v));
         for (var i = 0; i < input.Vertices.Count; i++)
             result.Uvs.Add(i < input.Uvs.Count ? input.Uvs[i] : Vector2.Zero);
-        foreach (var face in input.Faces)
+        for (var i = 0; i < input.Faces.Count; i++)
         {
             // Reflection flips handedness: reverse winding so the
             // mirrored faces keep outward normals.
-            var mirrored = face.Select(i => i + offset).Reverse().ToArray();
+            var mirrored = input.Faces[i]
+                .Select(v => v + offset).Reverse().ToArray();
             result.Faces.Add(mirrored);
+            result.FaceMaterialSlots.Add(
+                i < input.FaceMaterialSlots.Count
+                    ? input.FaceMaterialSlots[i] : 0);
         }
 
         if (Merge && MergeDistance > 0)
@@ -192,8 +200,10 @@ public sealed class MirrorModifier : MeshModifier
         mesh.Vertices = kept;
         mesh.Uvs = keptUvs;
         var faces = new List<int[]>();
-        foreach (var face in mesh.Faces)
+        var slots = new List<int>();
+        for (var faceIndex = 0; faceIndex < mesh.Faces.Count; faceIndex++)
         {
+            var face = mesh.Faces[faceIndex];
             var mapped = new List<int>();
             foreach (var i in face)
             {
@@ -202,9 +212,15 @@ public sealed class MirrorModifier : MeshModifier
             }
             if (mapped.Count > 1 && mapped[0] == mapped[^1])
                 mapped.RemoveAt(mapped.Count - 1);
-            if (mapped.Count >= 3) faces.Add(mapped.ToArray());
+            if (mapped.Count >= 3)
+            {
+                faces.Add(mapped.ToArray());
+                slots.Add(faceIndex < mesh.FaceMaterialSlots.Count
+                    ? mesh.FaceMaterialSlots[faceIndex] : 0);
+            }
         }
         mesh.Faces = faces;
+        mesh.FaceMaterialSlots = slots;
     }
 }
 
@@ -218,6 +234,8 @@ public static class ModifierEvaluation
             Vertices = new List<Vector3>(obj.Vertices),
             Faces = obj.Faces.Select(f => (int[])f.Clone()).ToList(),
             Uvs = new List<Vector2>(obj.Uvs),
+            FaceMaterialSlots = obj.Faces
+                .Select((_, i) => obj.FaceSlot(i)).ToList(),
         };
         foreach (var modifier in obj.Modifiers)
         {
@@ -237,6 +255,8 @@ public static class ModifierEvaluation
             Vertices = new List<Vector3>(obj.Vertices),
             Faces = obj.Faces.Select(f => (int[])f.Clone()).ToList(),
             Uvs = new List<Vector2>(obj.Uvs),
+            FaceMaterialSlots = obj.Faces
+                .Select((_, i) => obj.FaceSlot(i)).ToList(),
         };
         for (var i = 0; i <= index; i++)
         {
@@ -246,6 +266,7 @@ public static class ModifierEvaluation
         obj.Vertices = mesh.Vertices;
         obj.Faces = mesh.Faces;
         obj.Uvs = mesh.Uvs;
+        obj.FaceMaterialSlots = mesh.FaceMaterialSlots;
         obj.Modifiers.RemoveRange(0, index + 1);
     }
 }

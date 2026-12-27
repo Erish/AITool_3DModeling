@@ -93,12 +93,16 @@ public static class Fbx
         AddProperty(globalProps, "OriginalUnitScaleFactor", "double", "Number", "", 100.0);
         roots.Add(global);
 
+        scene.EnsureMaterials();
+        var materialCount = scene.Objects.Sum(
+            o => Math.Max(1, o.MaterialSlots.Count));
         var definitions = new Node("Definitions");
         definitions.Add(new Node("Version", 100));
-        definitions.Add(new Node("Count", scene.Objects.Count * 3));
+        definitions.Add(new Node("Count",
+            scene.Objects.Count * 2 + materialCount));
         AddObjectType(definitions, "Geometry", scene.Objects.Count);
         AddObjectType(definitions, "Model", scene.Objects.Count);
-        AddObjectType(definitions, "Material", scene.Objects.Count);
+        AddObjectType(definitions, "Material", materialCount);
         roots.Add(definitions);
 
         var objects = new Node("Objects");
@@ -108,12 +112,19 @@ public static class Fbx
         {
             var geometryId = nextId++;
             var modelId = nextId++;
-            var materialId = nextId++;
-            objects.Add(BuildGeometry(obj, geometryId));
+            objects.Add(BuildGeometry(scene, obj, geometryId));
             objects.Add(BuildModel(obj, modelId));
-            objects.Add(BuildMaterial(obj, materialId));
             connections.Add(new Node("C", "OO", geometryId, modelId));
-            connections.Add(new Node("C", "OO", materialId, modelId));
+            // One Material node per slot, in slot order (the geometry's
+            // LayerElementMaterial indices refer to this order).
+            var slotCount = Math.Max(1, obj.MaterialSlots.Count);
+            for (var slot = 0; slot < slotCount; slot++)
+            {
+                var materialId = nextId++;
+                objects.Add(BuildMaterial(scene.SlotMaterial(obj, slot),
+                    materialId));
+                connections.Add(new Node("C", "OO", materialId, modelId));
+            }
             connections.Add(new Node("C", "OO", modelId, 0L));
         }
         roots.Add(objects);
@@ -127,7 +138,8 @@ public static class Fbx
         node.Add(new Node("Count", count));
     }
 
-    private static Node BuildGeometry(MeshObject obj, long id)
+    private static Node BuildGeometry(SceneDocument scene,
+        MeshObject obj, long id)
     {
         var geometry = new Node("Geometry", id, $"Geometry::{obj.Name}", "Mesh");
 
@@ -184,9 +196,23 @@ public static class Fbx
         var materialLayer = geometry.Add(new Node("LayerElementMaterial", 0));
         materialLayer.Add(new Node("Version", 101));
         materialLayer.Add(new Node("Name", ""));
-        materialLayer.Add(new Node("MappingInformationType", "AllSame"));
-        materialLayer.Add(new Node("ReferenceInformationType", "IndexToDirect"));
-        materialLayer.Add(new Node("Materials", new[] { 0 }));
+        if (obj.MaterialSlots.Count <= 1)
+        {
+            materialLayer.Add(new Node("MappingInformationType", "AllSame"));
+            materialLayer.Add(new Node("ReferenceInformationType", "IndexToDirect"));
+            materialLayer.Add(new Node("Materials", new[] { 0 }));
+        }
+        else
+        {
+            materialLayer.Add(new Node("MappingInformationType", "ByPolygon"));
+            materialLayer.Add(new Node("ReferenceInformationType", "IndexToDirect"));
+            materialLayer.Add(new Node("Materials", evaluated.Faces
+                .Select((_, i) => i < evaluated.FaceMaterialSlots.Count
+                    ? Math.Clamp(evaluated.FaceMaterialSlots[i], 0,
+                        obj.MaterialSlots.Count - 1)
+                    : 0)
+                .ToArray()));
+        }
 
         var layer = geometry.Add(new Node("Layer", 0));
         layer.Add(new Node("Version", 100));
@@ -223,15 +249,15 @@ public static class Fbx
         return model;
     }
 
-    private static Node BuildMaterial(MeshObject obj, long id)
+    private static Node BuildMaterial(MaterialDef def, long id)
     {
-        var material = new Node("Material", id, $"Material::{obj.Material.Name}", "");
+        var material = new Node("Material", id, $"Material::{def.Name}", "");
         material.Add(new Node("Version", 102));
         material.Add(new Node("ShadingModel", "phong"));
         material.Add(new Node("MultiLayer", 0));
         var props = material.Add(new Node("Properties70"));
         AddProperty(props, "DiffuseColor", "Color", "", "A",
-            obj.Material.R, obj.Material.G, obj.Material.B);
+            def.R, def.G, def.B);
         AddProperty(props, "DiffuseFactor", "Number", "", "A", 1.0);
         return material;
     }

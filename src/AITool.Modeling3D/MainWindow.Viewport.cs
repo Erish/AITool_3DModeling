@@ -515,15 +515,22 @@ public sealed partial class MainWindow
                     .Select(v => Vector3.Transform(v, matrix)).ToArray();
             }
 
-            var baseColor = _shading switch
+            // Per-face material colors (material slots).
+            var slotColors = new List<Vector4>();
+            var slotCount = Math.Max(1, obj.MaterialSlots.Count);
+            for (var slot = 0; slot < slotCount; slot++)
             {
-                ShadingMode.Wireframe => new Rgb(0.18, 0.18, 0.19),
-                ShadingMode.Solid => new Rgb(0.72, 0.72, 0.74),
-                _ => new Rgb(obj.Material.R, obj.Material.G, obj.Material.B),
-            };
-            if (selected && _mode == ComponentMode.Object)
-                baseColor = baseColor.Mix(new Rgb(1, 0.55, 0.1), 0.22);
-            var color = baseColor.ToVector4();
+                var material = _scene.SlotMaterial(obj, slot);
+                var slotColor = _shading switch
+                {
+                    ShadingMode.Wireframe => new Rgb(0.18, 0.18, 0.19),
+                    ShadingMode.Solid => new Rgb(0.72, 0.72, 0.74),
+                    _ => new Rgb(material.R, material.G, material.B),
+                };
+                if (selected && _mode == ComponentMode.Object)
+                    slotColor = slotColor.Mix(new Rgb(1, 0.55, 0.1), 0.22);
+                slotColors.Add(slotColor.ToVector4());
+            }
 
             for (var faceIndex = 0; faceIndex < evaluated.Faces.Count; faceIndex++)
             {
@@ -531,6 +538,11 @@ public sealed partial class MainWindow
                 if (face.Length < 3) continue;
                 var faceNormal = obj.TransformDirection(
                     evaluated.FaceNormal(faceIndex));
+                var faceSlot = faceIndex < evaluated.FaceMaterialSlots.Count
+                    ? Math.Clamp(evaluated.FaceMaterialSlots[faceIndex], 0,
+                        slotColors.Count - 1)
+                    : 0;
+                var color = slotColors[faceSlot];
                 for (var i = 1; i + 1 < face.Length; i++)
                 {
                     foreach (var index in new[] { face[0], face[i], face[i + 1] })

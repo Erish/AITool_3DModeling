@@ -556,6 +556,9 @@ public static class MeshOps
     public static void DeleteFaces(MeshObject mesh, IReadOnlyCollection<int> faceIndices)
     {
         var remove = new HashSet<int>(faceIndices);
+        mesh.FaceMaterialSlots = mesh.Faces
+            .Select((_, i) => mesh.FaceSlot(i))
+            .Where((_, i) => !remove.Contains(i)).ToList();
         mesh.Faces = mesh.Faces.Where((_, i) => !remove.Contains(i)).ToList();
     }
 
@@ -575,6 +578,10 @@ public static class MeshOps
         }
         mesh.Vertices = vertices;
         mesh.Uvs = uvs;
+        mesh.FaceMaterialSlots = mesh.Faces
+            .Select((f, i) => (Face: f, Slot: mesh.FaceSlot(i)))
+            .Where(x => x.Face.All(i => remap.ContainsKey(i)))
+            .Select(x => x.Slot).ToList();
         mesh.Faces = mesh.Faces
             .Where(f => f.All(i => remap.ContainsKey(i)))
             .Select(f => f.Select(i => remap[i]).ToArray())
@@ -590,12 +597,18 @@ public static class MeshOps
     public static void Triangulate(MeshObject mesh)
     {
         var faces = new List<int[]>();
-        foreach (var face in mesh.Faces)
+        var slots = new List<int>();
+        for (var faceIndex = 0; faceIndex < mesh.Faces.Count; faceIndex++)
         {
+            var face = mesh.Faces[faceIndex];
             for (var i = 1; i + 1 < face.Length; i++)
+            {
                 faces.Add(new[] { face[0], face[i], face[i + 1] });
+                slots.Add(mesh.FaceSlot(faceIndex));
+            }
         }
         mesh.Faces = faces;
+        mesh.FaceMaterialSlots = slots;
     }
 
     /// <summary>Merges vertices closer than <paramref name="threshold"/> meters.
@@ -679,6 +692,8 @@ public static class MeshOps
         }
         foreach (var obj in objects)
         {
+            var slotOffset = result.MaterialSlots.Count;
+            result.MaterialSlots.AddRange(obj.MaterialSlots);
             var offset = result.Vertices.Count;
             var matrix = obj.WorldMatrix();
             var flip = obj.Scale.X * obj.Scale.Y * obj.Scale.Z < 0;
@@ -686,11 +701,13 @@ public static class MeshOps
                 result.Vertices.Add(Vector3.Transform(v, matrix));
             if (obj.Uvs.Count == obj.Vertices.Count)
                 result.Uvs.AddRange(obj.Uvs);
-            foreach (var face in obj.Faces)
+            for (var faceIndex = 0; faceIndex < obj.Faces.Count; faceIndex++)
             {
-                var mapped = face.Select(i => i + offset).ToArray();
+                var mapped = obj.Faces[faceIndex]
+                    .Select(i => i + offset).ToArray();
                 if (flip) Array.Reverse(mapped);
                 result.Faces.Add(mapped);
+                result.FaceMaterialSlots.Add(slotOffset + obj.FaceSlot(faceIndex));
             }
         }
         if (result.Uvs.Count != result.Vertices.Count) result.Uvs.Clear();
@@ -714,6 +731,7 @@ public static class MeshOps
             RotationDegrees = mesh.RotationDegrees,
             Scale = mesh.Scale,
             Material = mesh.Material.Clone(),
+            MaterialSlots = new List<Guid>(mesh.MaterialSlots),
             SmoothShading = mesh.SmoothShading,
         };
         var remap = new Dictionary<int, int>();
@@ -733,6 +751,7 @@ public static class MeshOps
                 mapped[i] = remap[face[i]];
             }
             result.Faces.Add(mapped);
+            result.FaceMaterialSlots.Add(mesh.FaceSlot(faceIndex));
         }
         DeleteFaces(mesh, selected);
         return result;

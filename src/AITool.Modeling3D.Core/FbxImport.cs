@@ -47,7 +47,7 @@ internal static class FbxImport
         }
 
         var geometryOfModel = new Dictionary<long, long>();
-        var materialOfModel = new Dictionary<long, long>();
+        var materialsOfModel = new Dictionary<long, List<long>>();
         var parentOfModel = new Dictionary<long, long>();
         var connections = roots.FirstOrDefault(n => n.Name == "Connections");
         if (connections != null)
@@ -60,7 +60,12 @@ internal static class FbxImport
                 if (geometries.ContainsKey(childId) && models.ContainsKey(parentId))
                     geometryOfModel[parentId] = childId;
                 else if (materials.ContainsKey(childId) && models.ContainsKey(parentId))
-                    materialOfModel[parentId] = childId;
+                {
+                    // Connection order defines the material slot order.
+                    if (!materialsOfModel.TryGetValue(parentId, out var list))
+                        materialsOfModel[parentId] = list = new List<long>();
+                    list.Add(childId);
+                }
                 else if (models.ContainsKey(childId) && models.ContainsKey(parentId))
                     parentOfModel[childId] = parentId;
             }
@@ -95,14 +100,50 @@ internal static class FbxImport
                 mesh.Scale = scale;
             }
 
-            if (materialOfModel.TryGetValue(modelId, out var materialId) &&
-                materials.TryGetValue(materialId, out var materialNode))
+            if (materialsOfModel.TryGetValue(modelId, out var materialIds))
             {
-                mesh.Material = ExtractMaterial(materialNode);
+                foreach (var materialId in materialIds)
+                {
+                    if (!materials.TryGetValue(materialId, out var node))
+                        continue;
+                    var extracted = ExtractMaterial(node);
+                    var existing = scene.Materials.FirstOrDefault(m =>
+                        m.Name == extracted.Name && m.R == extracted.R &&
+                        m.G == extracted.G && m.B == extracted.B);
+                    if (existing == null)
+                    {
+                        existing = extracted;
+                        existing.Name = scene.UniqueMaterialName(existing.Name);
+                        scene.Materials.Add(existing);
+                    }
+                    mesh.MaterialSlots.Add(existing.Id);
+                }
+                if (mesh.MaterialSlots.Count > 0)
+                    mesh.Material = scene.SlotMaterial(mesh, 0).Clone();
             }
+            ExtractFaceMaterials(geometry, mesh);
             scene.Objects.Add(mesh);
         }
+        scene.EnsureMaterials();
         return scene;
+    }
+
+    private static void ExtractFaceMaterials(Node geometry, MeshObject mesh)
+    {
+        var layer = geometry.Find("LayerElementMaterial");
+        var indices = ToIntArray(layer?.Find("Materials"));
+        if (indices.Length == 0) return;
+        var mapping = layer?.Find("MappingInformationType")?.Props
+            .FirstOrDefault()?.ToString();
+        if (mapping == "ByPolygon" && indices.Length >= mesh.Faces.Count)
+        {
+            mesh.FaceMaterialSlots = indices.Take(mesh.Faces.Count).ToList();
+        }
+        else if (indices.Length == 1 && indices[0] != 0)
+        {
+            mesh.FaceMaterialSlots =
+                Enumerable.Repeat(indices[0], mesh.Faces.Count).ToList();
+        }
     }
 
     private static MeshObject ExtractMesh(Node geometry, double unitScale)

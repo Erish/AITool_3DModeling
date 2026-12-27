@@ -184,13 +184,13 @@ public sealed class PluginApi
     public string scene_name => _scene().Name;
 
     public List<PluginObject> objects() =>
-        _scene().Objects.Select(o => new PluginObject(o)).ToList();
+        _scene().Objects.Select(o => new PluginObject(o, _scene)).ToList();
 
     public PluginObject? active_object() =>
-        _active() is { } obj ? new PluginObject(obj) : null;
+        _active() is { } obj ? new PluginObject(obj, _scene) : null;
 
     public List<PluginObject> selected_objects() =>
-        _selected().Select(o => new PluginObject(o)).ToList();
+        _selected().Select(o => new PluginObject(o, _scene)).ToList();
 
     public void select(PluginObject obj) => _select(obj.Inner);
 
@@ -214,7 +214,7 @@ public sealed class PluginApi
         };
         scene.Objects.Add(obj);
         _select(obj);
-        return new PluginObject(obj);
+        return new PluginObject(obj, _scene);
     }
 
     /// <summary>
@@ -236,10 +236,31 @@ public sealed class PluginApi
         };
         scene.Objects.Add(obj);
         _select(obj);
-        return new PluginObject(obj);
+        return new PluginObject(obj, _scene);
     }
 
     public void delete(PluginObject obj) => _scene().Objects.Remove(obj.Inner);
+
+    public List<PluginMaterial> materials()
+    {
+        _scene().EnsureMaterials();
+        return _scene().Materials.Select(m => new PluginMaterial(m)).ToList();
+    }
+
+    public PluginMaterial create_material(string name = "Material",
+        object? color = null)
+    {
+        var scene = _scene();
+        scene.EnsureMaterials();
+        var numbers = color == null
+            ? new List<float> { 0.8f, 0.8f, 0.8f }
+            : Numbers(color);
+        var material = scene.CreateMaterial(name,
+            numbers.ElementAtOrDefault(0),
+            numbers.ElementAtOrDefault(1),
+            numbers.ElementAtOrDefault(2));
+        return new PluginMaterial(material);
+    }
 
     /// <summary>Adds a command to the プラグイン menu. func(api) is called.</summary>
     public void register_operator(string label, object function) =>
@@ -290,11 +311,44 @@ public sealed class PluginApi
 }
 
 /// <summary>A scene object as seen from Python.</summary>
+public sealed class PluginMaterial
+{
+    internal MaterialDef Inner { get; }
+
+    internal PluginMaterial(MaterialDef inner) => Inner = inner;
+
+    public string name
+    {
+        get => Inner.Name;
+        set => Inner.Name = value;
+    }
+
+    public object color
+    {
+        get => new[] { Inner.R, Inner.G, Inner.B };
+        set
+        {
+            var numbers = PluginApi.Numbers(value);
+            Inner.R = numbers.ElementAtOrDefault(0);
+            Inner.G = numbers.ElementAtOrDefault(1);
+            Inner.B = numbers.ElementAtOrDefault(2);
+        }
+    }
+
+    public override string ToString() => $"<PluginMaterial {Inner.Name}>";
+}
+
 public sealed class PluginObject
 {
     internal MeshObject Inner { get; }
+    private readonly Func<SceneDocument>? _scene;
 
-    internal PluginObject(MeshObject inner) => Inner = inner;
+    internal PluginObject(MeshObject inner,
+        Func<SceneDocument>? scene = null)
+    {
+        Inner = inner;
+        _scene = scene;
+    }
 
     public string name
     {
@@ -348,17 +402,33 @@ public sealed class PluginObject
         set => Inner.SmoothShading = value;
     }
 
-    /// <summary>Material color as (r, g, b), each 0..1.</summary>
+    /// <summary>Slot-0 material color as (r, g, b), each 0..1.</summary>
     public object color
     {
-        get => new[] { Inner.Material.R, Inner.Material.G, Inner.Material.B };
+        get
+        {
+            var material = Slot0Material();
+            return new[] { material.R, material.G, material.B };
+        }
         set
         {
             var numbers = PluginApi.Numbers(value);
-            Inner.Material.R = numbers.ElementAtOrDefault(0);
-            Inner.Material.G = numbers.ElementAtOrDefault(1);
-            Inner.Material.B = numbers.ElementAtOrDefault(2);
+            var material = Slot0Material();
+            material.R = numbers.ElementAtOrDefault(0);
+            material.G = numbers.ElementAtOrDefault(1);
+            material.B = numbers.ElementAtOrDefault(2);
+            _scene?.Invoke().EnsureMaterials();
         }
+    }
+
+    private MaterialDef Slot0Material()
+    {
+        if (_scene?.Invoke() is { } scene)
+        {
+            scene.EnsureMaterials();
+            return scene.SlotMaterial(Inner, 0);
+        }
+        return Inner.Material;
     }
 
     public object vertices
@@ -376,6 +446,37 @@ public sealed class PluginObject
 
     public int triangle_count => Inner.TriangleCount;
     public int modifier_count => Inner.Modifiers.Count;
+
+    /// <summary>Assigns a material to the whole object.</summary>
+    public void assign_material(PluginMaterial material)
+    {
+        var slot = EnsureSlot(material);
+        Inner.AssignSlotToFaces(slot, Enumerable.Range(0, Inner.Faces.Count));
+        _scene?.Invoke().EnsureMaterials();
+    }
+
+    /// <summary>Assigns a material to the given face indices.</summary>
+    public void assign_material_to_faces(PluginMaterial material,
+        object faceIndices)
+    {
+        var slot = EnsureSlot(material);
+        var faces = ((System.Collections.IEnumerable)faceIndices)
+            .Cast<object>().Select(i => Convert.ToInt32(i));
+        Inner.AssignSlotToFaces(slot, faces);
+        _scene?.Invoke().EnsureMaterials();
+    }
+
+    private int EnsureSlot(PluginMaterial material)
+    {
+        _scene?.Invoke().EnsureMaterials();
+        var slot = Inner.MaterialSlots.IndexOf(material.Inner.Id);
+        if (slot < 0)
+        {
+            Inner.MaterialSlots.Add(material.Inner.Id);
+            slot = Inner.MaterialSlots.Count - 1;
+        }
+        return slot;
+    }
 
     /// <summary>Adds a mirror modifier. axis: "X" / "Y" / "Z".</summary>
     public void add_mirror(string axis = "X")

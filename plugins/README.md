@@ -50,6 +50,8 @@ def register(api):
 | `api.create_primitive(kind, name=None)` | cube/plane/sphere/cylinder/cone/torus/capsule/pyramid を作成 |
 | `api.add_mesh(name, vertices, faces, uvs=None)` | 頂点・面リストからメッシュ作成 |
 | `api.delete(obj)` | オブジェクトを削除 |
+| `api.materials()` | マテリアルライブラリのリスト |
+| `api.create_material(name, color=None)` | マテリアルを作成 |
 | `api.register_operator(label, func)` | メニューコマンド登録 |
 | `api.log(message)` | ステータスバーへ出力 |
 | `api.scene_name` | シーン名 |
@@ -69,6 +71,8 @@ def register(api):
 | `obj.triangle_count` | 評価後（モディファイア込み）の三角形数 |
 | `obj.modifier_count` | モディファイア数 |
 | `obj.add_mirror(axis="X")` | ミラーモディファイアを追加 |
+| `obj.assign_material(mat)` | オブジェクト全体へ割り当て |
+| `obj.assign_material_to_faces(mat, [0, 1])` | 指定フェースへ割り当て |
 
 プラグインは Blender のアドオンと同様、フル信頼で実行されます。
 信頼できるコードだけを置いてください。
