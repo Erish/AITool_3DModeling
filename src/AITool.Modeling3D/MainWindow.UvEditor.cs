@@ -47,6 +47,8 @@ public sealed partial class MainWindow
     private Point _uvOffset = new(60, 60); // screen pos of UV (0,1) top-left
     private bool _uvFitted;
     private bool _uvChecker = true;
+    private double _uvCheckerWidth;
+    private double _uvCheckerHeight;
 
     // Cached-geometry invalidation keys (0 = nothing built).
     private int _uvMeshKey;
@@ -92,6 +94,8 @@ public sealed partial class MainWindow
             Background = Brush(38, 38, 40),
         };
         Canvas.SetZIndex(toolbar, 10);
+        toolbar.Children.Add(UvButton("元に戻す", Undo));
+        toolbar.Children.Add(UvButton("やり直し", Redo));
         toolbar.Children.Add(UvButton("ボックス投影", () =>
             UvEdit(obj => UvOps.BoxProject(obj))));
         toolbar.Children.Add(UvButton("平面投影 (上)", () =>
@@ -137,8 +141,14 @@ public sealed partial class MainWindow
         _uvWorld = new Canvas();
         _uvCanvas.Children.Add(_uvWorld);
         BuildUvStaticLayer();
-        _uvMeshLayer = new Canvas();
-        _uvWorld.Children.Add(_uvMeshLayer);
+        _uvCheckerPath = new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Fill = Brush(70, 70, 74),
+            IsHitTestVisible = false,
+        };
+        _uvCanvas.Children.Add(_uvCheckerPath);
+        _uvMeshLayer = new Canvas { IsHitTestVisible = false };
+        _uvCanvas.Children.Add(_uvMeshLayer);
         // Edges and dots live in screen space so line width and point
         // size never change with zoom.
         _uvScreenLayer = new Canvas { IsHitTestVisible = false };
@@ -296,12 +306,49 @@ public sealed partial class MainWindow
     private void ApplyUvTransform()
     {
         if (_uvWorld == null) return;
-        _uvWorld.RenderTransform = new MatrixTransform
+        var transform = new MatrixTransform
         {
             Matrix = new Matrix(
                 _uvScale, 0, 0, -_uvScale,
                 _uvOffset.X, _uvOffset.Y + _uvScale),
         };
+        _uvWorld.RenderTransform = transform;
+        if (_uvMeshLayer != null)
+            _uvMeshLayer.RenderTransform = transform;
+        UpdateUvCheckerClip();
+    }
+
+    /// <summary>
+    /// Checkerboard at a constant 16px cell size regardless of zoom,
+    /// clipped to the 0..1 area.
+    /// </summary>
+    private void UpdateUvCheckerClip()
+    {
+        if (_uvCheckerPath == null || _uvCanvas == null) return;
+        var topLeft = UvToScreen(new Vector2(0, 1));
+        _uvCheckerPath.Clip = new RectangleGeometry
+        {
+            Rect = new Rect(topLeft.X, topLeft.Y, _uvScale, _uvScale),
+        };
+        var width = _uvCanvas.ActualWidth;
+        var height = _uvCanvas.ActualHeight;
+        if (width <= 0 || height <= 0) return;
+        if (_uvCheckerPath.Data is PathGeometry existing &&
+            existing.Figures.Count > 0 &&
+            Math.Abs(_uvCheckerWidth - width) < 1 &&
+            Math.Abs(_uvCheckerHeight - height) < 1)
+            return;
+        _uvCheckerWidth = width;
+        _uvCheckerHeight = height;
+        const double cell = 16;
+        var checker = new PathGeometry();
+        for (var y = 0; y * cell < height; y++)
+        for (var x = 0; x * cell < width; x++)
+        {
+            if ((x + y) % 2 == 0) continue;
+            checker.Figures.Add(SquareFigure(x * cell, y * cell, cell));
+        }
+        _uvCheckerPath.Data = checker;
     }
 
     private void ApplyUvCheckerVisibility()
@@ -314,27 +361,10 @@ public sealed partial class MainWindow
                 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    /// <summary>Checkerboard in UV space (magnifies with zoom, as intended).</summary>
+    /// <summary>0..1 area fill in UV space (checker is screen-fixed).</summary>
     private void BuildUvStaticLayer()
     {
         if (_uvWorld == null) return;
-
-        var checker = new PathGeometry();
-        const int cells = 8;
-        for (var y = 0; y < cells; y++)
-        for (var x = 0; x < cells; x++)
-        {
-            if ((x + y) % 2 == 0) continue;
-            checker.Figures.Add(SquareFigure(
-                x / (double)cells, y / (double)cells, 1.0 / cells));
-        }
-        _uvCheckerPath = new Microsoft.UI.Xaml.Shapes.Path
-        {
-            Data = checker,
-            Fill = Brush(70, 70, 74),
-            IsHitTestVisible = false,
-        };
-        _uvWorld.Children.Add(_uvCheckerPath);
 
         _uvAreaFill = new Microsoft.UI.Xaml.Shapes.Path
         {
@@ -920,8 +950,20 @@ public sealed partial class MainWindow
         var ctrl = Microsoft.UI.Input.InputKeyboardSource
             .GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var shift = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         switch (e.Key)
         {
+            case VirtualKey.Z when ctrl && !shift:
+                Undo();
+                e.Handled = true;
+                break;
+            case VirtualKey.Z when ctrl && shift:
+            case VirtualKey.Y when ctrl:
+                Redo();
+                e.Handled = true;
+                break;
             case VirtualKey.F:
                 FitUvView();
                 e.Handled = true;
