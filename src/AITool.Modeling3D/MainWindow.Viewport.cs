@@ -85,28 +85,50 @@ public sealed partial class MainWindow
     private ViewPane BuildPane(ViewKind kind)
     {
         var panel = new SwapChainPanel();
-        var label = new TextBlock
+        // View name as a menu button: switch this pane to any view
+        // (or QuadView) from its top-left label.
+        var viewMenu = new MenuFlyout();
+        foreach (var view in new[]
+                 {
+                     ViewKind.Perspective, ViewKind.Top,
+                     ViewKind.Front, ViewKind.Side,
+                 })
         {
-            Text = ViewLabel(kind),
+            var captured = view;
+            var item = new MenuFlyoutItem
+            {
+                Text = (view == kind ? "✓ " : "") + ViewLabel(view) +
+                       "ビュー",
+            };
+            item.Click += (_, _) => ShowSingleView(captured);
+            viewMenu.Items.Add(item);
+        }
+        viewMenu.Items.Add(new MenuFlyoutSeparator());
+        var quadItem = new MenuFlyoutItem { Text = "QuadView (Space)" };
+        quadItem.Click += (_, _) =>
+        {
+            if (!_quadView) ToggleQuadView();
+        };
+        viewMenu.Items.Add(quadItem);
+        var labelBackground = new DropDownButton
+        {
+            Content = ViewLabel(kind),
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.White),
-            Margin = new Thickness(8, 0, 8, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsHitTestVisible = false,
-        };
-        var labelBackground = new Border
-        {
             Background = new SolidColorBrush(
                 Windows.UI.Color.FromArgb(140, 30, 30, 30)),
+            BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(3),
             Height = 26,
+            MinWidth = 0,
+            Padding = new Thickness(8, 0, 4, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(4),
-            Child = label,
-            IsHitTestVisible = false,
+            Flyout = viewMenu,
         };
+        labelBackground.PointerPressed += (_, e) => e.Handled = true;
+        ToolTipService.SetToolTip(labelBackground, "ビューを切り替え");
         var ringCanvas = new Canvas { IsHitTestVisible = false };
         var overlayGrid = new Grid();
         overlayGrid.Children.Add(labelBackground);
