@@ -84,6 +84,8 @@ public sealed partial class MainWindow
         view.Items.Add(MenuItem("正面ビュー", () => ShowSingleView(ViewKind.Front)));
         view.Items.Add(MenuItem("側面ビュー", () => ShowSingleView(ViewKind.Side)));
         view.Items.Add(new MenuFlyoutSeparator());
+        view.Items.Add(MenuItem("UVエディタ", OpenUvEditor));
+        view.Items.Add(new MenuFlyoutSeparator());
         view.Items.Add(MenuItem("選択にフォーカス (F)", FrameSelection));
         view.Items.Add(MenuItem("全体を表示 (A)", FrameAll));
         view.Items.Add(new MenuFlyoutSeparator());

@@ -1058,6 +1058,7 @@ public sealed partial class MainWindow : Window
     {
         RefreshOutliner();
         RefreshProperties();
+        RefreshUvEditor();
         UpdateToolButtons();
         RenderViewport();
         UpdateStatus();
