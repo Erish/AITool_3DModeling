@@ -177,6 +177,7 @@ public sealed partial class MainWindow : Window
         {
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.White),
+            VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
         viewportHost.Children.Add(new Border
@@ -184,8 +185,9 @@ public sealed partial class MainWindow : Window
             Background = new SolidColorBrush(
                 Windows.UI.Color.FromArgb(140, 30, 30, 30)),
             CornerRadius = new CornerRadius(3),
-            Padding = new Thickness(8, 4, 8, 4),
-            Margin = new Thickness(8),
+            Padding = new Thickness(8, 0, 8, 0),
+            Height = 26,
+            Margin = new Thickness(4),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
@@ -403,29 +405,60 @@ public sealed partial class MainWindow : Window
         ("複製 Ctrl+D", (Action)DuplicateSelected),
     };
 
-    // Creation menu as a menu bar at the top of the viewport.
+    // Creation menu at the top of the viewport; expands horizontally.
+    // Height matches the view-name label (26).
     private Border BuildCreateMenu()
     {
-        var createItem = new MenuBarItem { Title = "作成" };
+        Button MenuButton(string text) => new()
+        {
+            Content = text,
+            FontSize = 12,
+            Height = 26,
+            MinWidth = 0,
+            Padding = new Thickness(8, 0, 8, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Foreground = new SolidColorBrush(Colors.White),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var items = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Visibility = Visibility.Collapsed,
+        };
         foreach (var (label, baseName, factory) in PrimitiveFactories())
         {
-            var item = new MenuFlyoutItem { Text = label };
+            var button = MenuButton(label);
             var captured = factory;
             var capturedName = baseName;
-            item.Click += (_, _) => AddPrimitive(capturedName, captured);
-            createItem.Items.Add(item);
+            button.Click += (_, _) =>
+            {
+                AddPrimitive(capturedName, captured);
+                items.Visibility = Visibility.Collapsed;
+            };
+            items.Children.Add(button);
         }
-        var menuBar = new MenuBar { Background = new SolidColorBrush(Colors.Transparent) };
-        menuBar.Items.Add(createItem);
+
+        var toggle = MenuButton("作成");
+        toggle.Click += (_, _) => items.Visibility =
+            items.Visibility == Visibility.Visible
+                ? Visibility.Collapsed
+                : Visibility.Visible;
+
+        var bar = new StackPanel { Orientation = Orientation.Horizontal };
+        bar.Children.Add(toggle);
+        bar.Children.Add(items);
         return new Border
         {
             Background = new SolidColorBrush(
-                Windows.UI.Color.FromArgb(215, 45, 45, 48)),
-            CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(8),
+                Windows.UI.Color.FromArgb(140, 30, 30, 30)),
+            CornerRadius = new CornerRadius(3),
+            Height = 26,
+            Margin = new Thickness(4),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
-            Child = menuBar,
+            Child = bar,
         };
     }
 

@@ -90,9 +90,9 @@ public sealed partial class MainWindow
             Text = ViewLabel(kind),
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.White),
-            Margin = new Thickness(8, 4, 8, 4),
+            Margin = new Thickness(8, 0, 8, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
+            VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
         var labelBackground = new Border
@@ -100,6 +100,7 @@ public sealed partial class MainWindow
             Background = new SolidColorBrush(
                 Windows.UI.Color.FromArgb(140, 30, 30, 30)),
             CornerRadius = new CornerRadius(3),
+            Height = 26,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(4),
