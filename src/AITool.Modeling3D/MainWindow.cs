@@ -345,28 +345,6 @@ public sealed partial class MainWindow : Window
         };
         bar.Children.Add(cullingToggle);
 
-        bar.Children.Add(new TextBlock
-        {
-            Text = "ビュー:",
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
-        });
-        foreach (var (label, view) in new[]
-                 {
-                     ("パース", ViewKind.Perspective),
-                     ("上面", ViewKind.Top),
-                     ("正面", ViewKind.Front),
-                     ("側面", ViewKind.Side),
-                 })
-        {
-            var button = new Button { Content = label, FontSize = 12 };
-            var captured = view;
-            button.Click += (_, _) => ShowSingleView(captured);
-            bar.Children.Add(button);
-        }
-        var quadButton = new Button { Content = "QuadView (Space)", FontSize = 12 };
-        quadButton.Click += (_, _) => ToggleQuadView();
-        bar.Children.Add(quadButton);
         return bar;
     }
 

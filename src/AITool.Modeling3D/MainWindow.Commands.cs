@@ -78,12 +78,6 @@ public sealed partial class MainWindow
         bar.Items.Add(mesh);
 
         var view = new MenuBarItem { Title = "表示" };
-        view.Items.Add(MenuItem("QuadView切替 (Space)", ToggleQuadView));
-        view.Items.Add(MenuItem("パースビュー", () => ShowSingleView(ViewKind.Perspective)));
-        view.Items.Add(MenuItem("上面ビュー", () => ShowSingleView(ViewKind.Top)));
-        view.Items.Add(MenuItem("正面ビュー", () => ShowSingleView(ViewKind.Front)));
-        view.Items.Add(MenuItem("側面ビュー", () => ShowSingleView(ViewKind.Side)));
-        view.Items.Add(new MenuFlyoutSeparator());
         view.Items.Add(MenuItem("UVエディタ", OpenUvEditor));
         view.Items.Add(new MenuFlyoutSeparator());
         view.Items.Add(MenuItem("選択にフォーカス (F)", FrameSelection));
