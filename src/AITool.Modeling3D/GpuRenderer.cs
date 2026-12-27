@@ -144,18 +144,22 @@ internal sealed class GpuRenderer : IDisposable
             };
             // Pick the hardware adapter with the most dedicated VRAM
             // explicitly, so a dual-GPU machine does not silently render
-            // on the integrated GPU (or worse, WARP).
+            // on the integrated GPU (or worse, WARP). Enumeration is
+            // best-effort: any failure falls back to the default adapter.
             IDXGIAdapter1? bestAdapter = null;
-            var bestMemory = -1L;
-            using (var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>())
+            try
             {
+                var bestMemory = -1L;
+                using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
                 for (uint i = 0;
                      factory.EnumAdapters1(i, out var adapter).Success;
                      i++)
                 {
                     var description = adapter.Description1;
-                    var software = description.Flags.HasFlag(AdapterFlags.Software);
-                    var memory = (long)description.DedicatedVideoMemory;
+                    var software =
+                        description.Flags.HasFlag(AdapterFlags.Software);
+                    var memory = unchecked(
+                        (long)(ulong)description.DedicatedVideoMemory);
                     if (!software && memory > bestMemory)
                     {
                         bestAdapter?.Dispose();
@@ -169,20 +173,32 @@ internal sealed class GpuRenderer : IDisposable
                     }
                 }
             }
+            catch
+            {
+                bestAdapter?.Dispose();
+                bestAdapter = null;
+            }
 
             SharpGen.Runtime.Result result;
-            if (bestAdapter != null)
+            try
             {
-                result = D3D11.D3D11CreateDevice(
-                    bestAdapter,
-                    DriverType.Unknown,
-                    DeviceCreationFlags.BgraSupport,
-                    featureLevels,
-                    out _device,
-                    out _context);
-                bestAdapter.Dispose();
+                result = bestAdapter != null
+                    ? D3D11.D3D11CreateDevice(
+                        bestAdapter,
+                        DriverType.Unknown,
+                        DeviceCreationFlags.BgraSupport,
+                        featureLevels,
+                        out _device,
+                        out _context)
+                    : D3D11.D3D11CreateDevice(
+                        null,
+                        DriverType.Hardware,
+                        DeviceCreationFlags.BgraSupport,
+                        featureLevels,
+                        out _device,
+                        out _context);
             }
-            else
+            catch
             {
                 result = D3D11.D3D11CreateDevice(
                     null,
@@ -191,6 +207,10 @@ internal sealed class GpuRenderer : IDisposable
                     featureLevels,
                     out _device,
                     out _context);
+            }
+            finally
+            {
+                bestAdapter?.Dispose();
             }
             if (result.Failure)
             {
@@ -208,14 +228,20 @@ internal sealed class GpuRenderer : IDisposable
                 IsSoftwareRenderer = true;
             }
 
-            // Report the adapter the device actually landed on.
-            using (var dxgiDevice = _device.QueryInterface<IDXGIDevice>())
-            using (var adapter = dxgiDevice.GetAdapter())
+            // Report the adapter the device actually landed on
+            // (best-effort diagnostics; never fail initialization for it).
+            try
             {
+                using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
+                using var adapter = dxgiDevice.GetAdapter();
                 var description = adapter.Description;
                 AdapterName = description.Description;
                 if (description.VendorId == 0x1414) // Microsoft WARP
                     IsSoftwareRenderer = true;
+            }
+            catch
+            {
+                // Keep the name from enumeration, if any.
             }
 
             var vertexShaderByteCode = Compiler.Compile(
