@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
@@ -18,7 +17,9 @@ namespace AITool.Modeling3D;
 /// Blender-like layout, Maya-style operation, Unity coordinates.
 /// - Maya navigation: Alt+LMB orbit, Alt+MMB pan, Alt+RMB / wheel dolly
 /// - Maya tools: Q select, W move, E rotate, R scale, F frame selected,
-///   A frame all, F8/F9/F10/F11 object/vertex/edge/face, 4/5/6 shading
+///   A frame all, F8/F9/F10/F11 object/vertex/edge/face, 4/5/6 shading,
+///   Space toggles QuadView / the view under the mouse cursor
+/// - Rendering: Direct3D 11 GPU (SwapChainPanel per pane)
 /// - Unity axes: X right (red), Y up (green), Z forward (blue), meters
 /// </summary>
 public sealed partial class MainWindow : Window
@@ -56,20 +57,27 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<(int A, int B)> _selectedEdges = new();
     private readonly HashSet<int> _selectedFaces = new();
 
-    // Camera (orbit around _camTarget).
+    // Perspective camera (orbit around _camTarget).
     private double _camYawDeg = 35;
     private double _camPitchDeg = 24;
     private double _camDistance = 8;
     private Vector3 _camTarget = new(0, 0.5f, 0);
 
+    // QuadView state (Maya: Space toggles quad / single view).
+    private bool _quadView;
+    private ViewKind _activeView = ViewKind.Perspective;
+    private ViewKind _hoverView = ViewKind.Perspective;
+    private readonly Dictionary<ViewKind, OrthoState> _orthoStates = new()
+    {
+        [ViewKind.Top] = new OrthoState(),
+        [ViewKind.Front] = new OrthoState(),
+        [ViewKind.Side] = new OrthoState(),
+    };
+
+    private readonly GpuRenderer _gpu = new();
     private Grid _root = null!;
-    private Border _viewportBorder = null!;
-    private Image _viewportImage = null!;
-    private WriteableBitmap? _bitmap;
-    private byte[] _pixels = Array.Empty<byte>();
-    private float[] _depth = Array.Empty<float>();
-    private int _renderWidth;
-    private int _renderHeight;
+    private Grid _viewportGrid = null!;
+    private readonly Dictionary<ViewKind, ViewPane> _panes = new();
 
     private ListView _outliner = null!;
     private TextBlock _statusText = null!;
@@ -157,25 +165,10 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(toolbar, 0);
         _root.Children.Add(toolbar);
 
-        _viewportImage = new Image
-        {
-            Stretch = Stretch.Fill,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-        };
-        _viewportBorder = new Border
-        {
-            Background = Brush(64, 64, 64),
-            Child = _viewportImage,
-        };
-        _viewportBorder.SizeChanged += (_, _) => RenderViewport();
-        _viewportBorder.PointerPressed += OnViewportPointerPressed;
-        _viewportBorder.PointerMoved += OnViewportPointerMoved;
-        _viewportBorder.PointerReleased += OnViewportPointerReleased;
-        _viewportBorder.PointerWheelChanged += OnViewportPointerWheel;
-        Grid.SetRow(_viewportBorder, 2);
-        Grid.SetColumn(_viewportBorder, 1);
-        _root.Children.Add(_viewportBorder);
+        _viewportGrid = BuildViewportGrid();
+        Grid.SetRow(_viewportGrid, 2);
+        Grid.SetColumn(_viewportGrid, 1);
+        _root.Children.Add(_viewportGrid);
 
         var sidePanel = BuildSidePanel();
         Grid.SetRow(sidePanel, 2);
@@ -276,27 +269,22 @@ public sealed partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0),
         });
-        foreach (var (label, yaw, pitch) in new[]
+        foreach (var (label, view) in new[]
                  {
-                     ("パース", 35.0, 24.0),
-                     ("正面", 0.0, 0.0),
-                     ("背面", 180.0, 0.0),
-                     ("右側面", 90.0, 0.0),
-                     ("左側面", -90.0, 0.0),
-                     ("上面", 0.0, 89.0),
+                     ("パース", ViewKind.Perspective),
+                     ("上面", ViewKind.Top),
+                     ("正面", ViewKind.Front),
+                     ("側面", ViewKind.Side),
                  })
         {
             var button = new Button { Content = label, FontSize = 12 };
-            var capturedYaw = yaw;
-            var capturedPitch = pitch;
-            button.Click += (_, _) =>
-            {
-                _camYawDeg = capturedYaw;
-                _camPitchDeg = capturedPitch;
-                RenderViewport();
-            };
+            var captured = view;
+            button.Click += (_, _) => ShowSingleView(captured);
             bar.Children.Add(button);
         }
+        var quadButton = new Button { Content = "QuadView (Space)", FontSize = 12 };
+        quadButton.Click += (_, _) => ToggleQuadView();
+        bar.Children.Add(quadButton);
         return bar;
     }
 
@@ -770,8 +758,9 @@ public sealed partial class MainWindow : Window
         var axisLabel = _axisConstraint == Axis.None
             ? ""
             : $" / 軸制限: {_axisConstraint}";
+        var viewLabel = _quadView ? "QuadView" : ViewLabel(_activeView);
         _statusText.Text = message ??
-            $"{modeLabel} / {toolLabel}{axisLabel} / 選択: {_selectedObjects.Count}オブジェクト" +
-            " | Alt+LMB:回転 Alt+MMB:パン Alt+RMB/ホイール:ズーム F:選択にフォーカス";
+            $"{viewLabel} / {modeLabel} / {toolLabel}{axisLabel} / 選択: {_selectedObjects.Count}オブジェクト" +
+            " | Space:QuadView切替 Alt+LMB:回転 Alt+MMB:パン Alt+RMB/ホイール:ズーム F:選択にフォーカス";
     }
 }

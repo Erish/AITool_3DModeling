@@ -76,6 +76,12 @@ public sealed partial class MainWindow
         bar.Items.Add(mesh);
 
         var view = new MenuBarItem { Title = "表示" };
+        view.Items.Add(MenuItem("QuadView切替 (Space)", ToggleQuadView));
+        view.Items.Add(MenuItem("パースビュー", () => ShowSingleView(ViewKind.Perspective)));
+        view.Items.Add(MenuItem("上面ビュー", () => ShowSingleView(ViewKind.Top)));
+        view.Items.Add(MenuItem("正面ビュー", () => ShowSingleView(ViewKind.Front)));
+        view.Items.Add(MenuItem("側面ビュー", () => ShowSingleView(ViewKind.Side)));
+        view.Items.Add(new MenuFlyoutSeparator());
         view.Items.Add(MenuItem("選択にフォーカス (F)", FrameSelection));
         view.Items.Add(MenuItem("全体を表示 (A)", FrameAll));
         view.Items.Add(new MenuFlyoutSeparator());
@@ -148,8 +154,11 @@ public sealed partial class MainWindow
         var obj = factory(_scene.UniqueName(baseName));
         var (min, max) = obj.BoundsWorld();
         var center = (min + max) * 0.5f;
+        var viewTarget = _activeView == ViewKind.Perspective
+            ? _camTarget
+            : _orthoStates[_activeView].Target;
         var desiredCenter = new Vector3(
-            _camTarget.X, baseName == "Plane" ? 0 : 0.5f, _camTarget.Z);
+            viewTarget.X, baseName == "Plane" ? 0 : 0.5f, viewTarget.Z);
         obj.Position += desiredCenter - center;
         obj.Material = new MaterialDef
         {
@@ -684,7 +693,9 @@ public sealed partial class MainWindow
                 "F8: オブジェクト / F9: 頂点 / F10: エッジ / F11: フェース\n" +
                 "4: ワイヤーフレーム / 5: ソリッド / 6: マテリアル\n" +
                 "X/Y/Z: 軸制限の切替 / Ctrl+ドラッグ: スナップ / Shift+クリック: 追加選択\n" +
-                "右クリック: マーキングメニュー風コンテキストメニュー\n\n" +
+                "Space: QuadView切替（QuadView中はマウスカーソルのあるビューへ）\n" +
+                "右クリック: マーキングメニュー風コンテキストメニュー\n" +
+                "移動ハンドルは矢印型、スケールハンドルは四角形です。\n\n" +
                 "■ 座標系統: Unity式\n" +
                 "Y-up 左手系、単位はメートル。X=右 (赤) / Y=上 (緑) / Z=前方 (青)。\n" +
                 "回転は Unity の Euler 角 (Z→X→Y の順に適用) です。\n\n" +

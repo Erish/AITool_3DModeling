@@ -1,11 +1,11 @@
 using System.Numerics;
-using System.Runtime.InteropServices.WindowsRuntime;
 using AITool.Modeling3D.Core;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.System;
 
@@ -13,51 +13,328 @@ namespace AITool.Modeling3D;
 
 public sealed partial class MainWindow
 {
+    // ---------- views (Maya QuadView: Persp / Top / Front / Side) ----------
+
+    private enum ViewKind
+    {
+        Perspective,
+        Top,
+        Front,
+        Side,
+    }
+
+    private sealed class OrthoState
+    {
+        public Vector3 Target = new(0, 0.5f, 0);
+        public double HalfHeight = 4;
+    }
+
+    private sealed class ViewPane
+    {
+        public required ViewKind Kind;
+        public required Border Border;
+        public required SwapChainPanel Panel;
+        public required Border Overlay;
+        public GpuRenderer.Surface? Surface;
+    }
+
+    private static string ViewLabel(ViewKind view) => view switch
+    {
+        ViewKind.Perspective => "パース",
+        ViewKind.Top => "上面",
+        ViewKind.Front => "正面",
+        _ => "側面",
+    };
+
+    private Grid BuildViewportGrid()
+    {
+        var grid = new Grid { Background = Brush(43, 43, 43) };
+        grid.RowDefinitions.Add(new RowDefinition
+            { Height = new GridLength(1, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition
+            { Height = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+
+        // Maya QuadView layout: Persp top-left, Top top-right,
+        // Front bottom-left, Side bottom-right.
+        foreach (var (kind, row, column) in new[]
+                 {
+                     (ViewKind.Perspective, 0, 0),
+                     (ViewKind.Top, 0, 1),
+                     (ViewKind.Front, 1, 0),
+                     (ViewKind.Side, 1, 1),
+                 })
+        {
+            var pane = BuildPane(kind);
+            Grid.SetRow(pane.Border, row);
+            Grid.SetColumn(pane.Border, column);
+            _panes[kind] = pane;
+            grid.Children.Add(pane.Border);
+        }
+
+        _root.PreviewKeyDown += OnPreviewKeyDown;
+        UpdatePaneLayout();
+        return grid;
+    }
+
+    private ViewPane BuildPane(ViewKind kind)
+    {
+        var panel = new SwapChainPanel();
+        var label = new TextBlock
+        {
+            Text = ViewLabel(kind),
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Colors.White),
+            Margin = new Thickness(8, 4, 8, 4),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+        };
+        var labelBackground = new Border
+        {
+            Background = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(140, 30, 30, 30)),
+            CornerRadius = new CornerRadius(3),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(4),
+            Child = label,
+            IsHitTestVisible = false,
+        };
+        var overlayGrid = new Grid();
+        overlayGrid.Children.Add(labelBackground);
+        var overlay = new Border
+        {
+            Background = new SolidColorBrush(Colors.Transparent),
+            Child = overlayGrid,
+        };
+        var border = new Border
+        {
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brush(30, 30, 30),
+            Background = Brush(64, 64, 64),
+            Child = new Grid { Children = { panel, overlay } },
+        };
+        var pane = new ViewPane
+        {
+            Kind = kind,
+            Border = border,
+            Panel = panel,
+            Overlay = overlay,
+        };
+        overlay.PointerPressed += (sender, e) => OnViewportPointerPressed(kind, e);
+        overlay.PointerMoved += (sender, e) => OnViewportPointerMoved(kind, e);
+        overlay.PointerReleased += (sender, e) => OnViewportPointerReleased(kind, e);
+        overlay.PointerWheelChanged += (sender, e) => OnViewportPointerWheel(kind, e);
+        overlay.PointerEntered += (_, _) =>
+        {
+            _hoverView = kind;
+            UpdatePaneBorders();
+        };
+        overlay.SizeChanged += (_, _) => RenderViewport();
+        return pane;
+    }
+
+    private void UpdatePaneLayout()
+    {
+        foreach (var (kind, pane) in _panes)
+        {
+            if (_quadView)
+            {
+                pane.Border.Visibility = Visibility.Visible;
+                Grid.SetRowSpan(pane.Border, 1);
+                Grid.SetColumnSpan(pane.Border, 1);
+                var (row, column) = kind switch
+                {
+                    ViewKind.Perspective => (0, 0),
+                    ViewKind.Top => (0, 1),
+                    ViewKind.Front => (1, 0),
+                    _ => (1, 1),
+                };
+                Grid.SetRow(pane.Border, row);
+                Grid.SetColumn(pane.Border, column);
+            }
+            else
+            {
+                pane.Border.Visibility = kind == _activeView
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                Grid.SetRow(pane.Border, 0);
+                Grid.SetColumn(pane.Border, 0);
+                Grid.SetRowSpan(pane.Border, 2);
+                Grid.SetColumnSpan(pane.Border, 2);
+            }
+        }
+        UpdatePaneBorders();
+    }
+
+    private void UpdatePaneBorders()
+    {
+        foreach (var (kind, pane) in _panes)
+        {
+            var highlighted = _quadView && kind == _hoverView;
+            pane.Border.BorderBrush = highlighted
+                ? new SolidColorBrush(
+                    Windows.UI.Color.FromArgb(255, 240, 140, 40))
+                : Brush(30, 30, 30);
+            pane.Border.BorderThickness = new Thickness(highlighted ? 2 : 1);
+        }
+    }
+
+    private void ShowSingleView(ViewKind view)
+    {
+        _quadView = false;
+        _activeView = view;
+        _hoverView = view;
+        UpdatePaneLayout();
+        RenderViewport();
+        UpdateStatus();
+    }
+
+    /// <summary>
+    /// Maya Space behavior: single view -> QuadView; QuadView -> the single
+    /// view under the mouse cursor.
+    /// </summary>
+    private void ToggleQuadView()
+    {
+        if (!_quadView)
+        {
+            _quadView = true;
+            UpdatePaneLayout();
+            RenderViewport();
+            UpdateStatus();
+        }
+        else
+        {
+            ShowSingleView(_hoverView);
+        }
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.Space) return;
+        if (FocusManager.GetFocusedElement() is TextBox or NumberBox) return;
+        ToggleQuadView();
+        e.Handled = true;
+    }
+
     // ---------- camera ----------
 
-    private readonly record struct Camera(Vector3 Eye, Vector3 Forward, Vector3 Right,
-        Vector3 Up, double Focal, double CenterX, double CenterY);
+    private readonly record struct Camera(
+        Vector3 Eye, Vector3 Forward, Vector3 Right, Vector3 Up, Vector3 Target,
+        bool IsOrtho, double Focal, double OrthoScale,
+        double CenterX, double CenterY, double Width, double Height,
+        Matrix4x4 ViewProjection);
 
-    private Camera GetCamera()
+    private Camera GetCamera(ViewKind view, double width, double height)
     {
-        var yaw = _camYawDeg * Math.PI / 180.0;
-        var pitch = Math.Clamp(_camPitchDeg, -89, 89) * Math.PI / 180.0;
-        var offset = new Vector3(
-            (float)(Math.Sin(yaw) * Math.Cos(pitch)),
-            (float)Math.Sin(pitch),
-            (float)(-Math.Cos(yaw) * Math.Cos(pitch))) * (float)_camDistance;
-        var eye = _camTarget + offset;
-        var forward = Vector3.Normalize(_camTarget - eye);
-        var right = new Vector3((float)Math.Cos(yaw), 0, (float)Math.Sin(yaw));
-        var up = Vector3.Cross(forward, right);
-        var focal = _renderHeight * 0.5 / Math.Tan(22.5 * Math.PI / 180.0);
-        return new Camera(eye, forward, right, up, focal,
-            _renderWidth / 2.0, _renderHeight / 2.0);
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
+        var aspect = (float)(width / height);
+        if (view == ViewKind.Perspective)
+        {
+            var yaw = _camYawDeg * Math.PI / 180.0;
+            var pitch = Math.Clamp(_camPitchDeg, -89, 89) * Math.PI / 180.0;
+            var offset = new Vector3(
+                (float)(Math.Sin(yaw) * Math.Cos(pitch)),
+                (float)Math.Sin(pitch),
+                (float)(-Math.Cos(yaw) * Math.Cos(pitch))) * (float)_camDistance;
+            var eye = _camTarget + offset;
+            var forward = Vector3.Normalize(_camTarget - eye);
+            var right = new Vector3((float)Math.Cos(yaw), 0, (float)Math.Sin(yaw));
+            var up = Vector3.Cross(forward, right);
+            var focal = height * 0.5 / Math.Tan(22.5 * Math.PI / 180.0);
+            var viewMatrix = CreateViewMatrixLH(eye, right, up, forward);
+            var projection = CreatePerspectiveLH(
+                45f * MathF.PI / 180f, aspect, 0.05f, 500f);
+            return new Camera(eye, forward, right, up, _camTarget,
+                false, focal, 0, width / 2, height / 2, width, height,
+                viewMatrix * projection);
+        }
+
+        var state = _orthoStates[view];
+        var (orthoForward, orthoRight, orthoUp) = view switch
+        {
+            // Unity axes: Top looks down -Y with +Z up-screen,
+            // Front looks +Z, Side (right) looks -X with +Z right-screen.
+            ViewKind.Top => (-Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ),
+            ViewKind.Front => (Vector3.UnitZ, Vector3.UnitX, Vector3.UnitY),
+            _ => (-Vector3.UnitX, Vector3.UnitZ, Vector3.UnitY),
+        };
+        var orthoEye = state.Target - orthoForward * 100f;
+        var orthoView = CreateViewMatrixLH(orthoEye, orthoRight, orthoUp, orthoForward);
+        var orthoProjection = CreateOrthographicLH(
+            (float)(state.HalfHeight * 2 * aspect),
+            (float)(state.HalfHeight * 2), 0.1f, 300f);
+        return new Camera(orthoEye, orthoForward, orthoRight, orthoUp, state.Target,
+            true, 0, height / (state.HalfHeight * 2),
+            width / 2, height / 2, width, height,
+            orthoView * orthoProjection);
     }
 
-    private Vector3 ToView(Camera cam, Vector3 world)
+
+    // Left-handed view/projection matrices for Direct3D (row-vector convention,
+    // clip-space depth 0..1). System.Numerics only provides right-handed ones.
+    private static Matrix4x4 CreateViewMatrixLH(Vector3 eye, Vector3 right,
+        Vector3 up, Vector3 forward) => new(
+        right.X, up.X, forward.X, 0,
+        right.Y, up.Y, forward.Y, 0,
+        right.Z, up.Z, forward.Z, 0,
+        -Vector3.Dot(eye, right), -Vector3.Dot(eye, up),
+        -Vector3.Dot(eye, forward), 1);
+
+    private static Matrix4x4 CreatePerspectiveLH(float fovYRadians, float aspect,
+        float near, float far)
     {
-        var rel = world - cam.Eye;
-        return new Vector3(
-            Vector3.Dot(rel, cam.Right),
-            Vector3.Dot(rel, cam.Up),
-            Vector3.Dot(rel, cam.Forward));
+        var yScale = 1f / MathF.Tan(fovYRadians / 2f);
+        var xScale = yScale / aspect;
+        return new Matrix4x4(
+            xScale, 0, 0, 0,
+            0, yScale, 0, 0,
+            0, 0, far / (far - near), 1,
+            0, 0, -near * far / (far - near), 0);
     }
+
+    private static Matrix4x4 CreateOrthographicLH(float width, float height,
+        float near, float far) => new(
+        2f / width, 0, 0, 0,
+        0, 2f / height, 0, 0,
+        0, 0, 1f / (far - near), 0,
+        0, 0, -near / (far - near), 1);
 
     private (double X, double Y, double Depth)? Project(Camera cam, Vector3 world)
     {
-        var view = ToView(cam, world);
-        if (view.Z <= 0.05f) return null;
-        return (cam.CenterX + view.X / view.Z * cam.Focal,
-            cam.CenterY - view.Y / view.Z * cam.Focal, view.Z);
+        if (cam.IsOrtho)
+        {
+            var rel = world - cam.Target;
+            return (cam.CenterX + Vector3.Dot(rel, cam.Right) * cam.OrthoScale,
+                cam.CenterY - Vector3.Dot(rel, cam.Up) * cam.OrthoScale,
+                Vector3.Dot(world - cam.Eye, cam.Forward));
+        }
+        var viewRel = world - cam.Eye;
+        var depth = Vector3.Dot(viewRel, cam.Forward);
+        if (depth <= 0.05f) return null;
+        return (cam.CenterX + Vector3.Dot(viewRel, cam.Right) / depth * cam.Focal,
+            cam.CenterY - Vector3.Dot(viewRel, cam.Up) / depth * cam.Focal,
+            depth);
     }
 
     private (Vector3 Origin, Vector3 Direction) ScreenRay(Camera cam, Point point)
     {
-        var x = (point.X - cam.CenterX) / cam.Focal;
-        var y = -(point.Y - cam.CenterY) / cam.Focal;
+        if (cam.IsOrtho)
+        {
+            var x = (point.X - cam.CenterX) / cam.OrthoScale;
+            var y = -(point.Y - cam.CenterY) / cam.OrthoScale;
+            return (cam.Eye + cam.Right * (float)x + cam.Up * (float)y,
+                cam.Forward);
+        }
+        var viewX = (point.X - cam.CenterX) / cam.Focal;
+        var viewY = -(point.Y - cam.CenterY) / cam.Focal;
         var direction = Vector3.Normalize(
-            cam.Right * (float)x + cam.Up * (float)y + cam.Forward);
+            cam.Right * (float)viewX + cam.Up * (float)viewY + cam.Forward);
         return (cam.Eye, direction);
     }
 
@@ -80,137 +357,118 @@ public sealed partial class MainWindow
             min = Vector3.Min(min, objMin);
             max = Vector3.Max(max, objMax);
         }
-        _camTarget = (min + max) * 0.5f;
+        var center = (min + max) * 0.5f;
         var radius = Math.Max(0.5f, (max - min).Length() * 0.5f);
-        _camDistance = Math.Clamp(radius / Math.Tan(22.5 * Math.PI / 180.0) * 1.25,
-            0.5, 500);
+        if (_activeView == ViewKind.Perspective)
+        {
+            _camTarget = center;
+            _camDistance = Math.Clamp(
+                radius / Math.Tan(22.5 * Math.PI / 180.0) * 1.25, 0.5, 500);
+        }
+        else
+        {
+            var state = _orthoStates[_activeView];
+            state.Target = center;
+            state.HalfHeight = Math.Clamp(radius * 1.25, 0.1, 100);
+        }
         RenderViewport();
     }
 
-    // ---------- rendering (software rasterizer into a WriteableBitmap) ----------
+    // ---------- GPU rendering ----------
+
+    private bool _renderQueued;
+    private bool _gpuErrorReported;
+
+    private void RenderViewport()
+    {
+        if (_panes.Count == 0 || _renderQueued) return;
+        _renderQueued = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _renderQueued = false;
+            DrawAllPanes();
+        });
+    }
+
+    private void DrawAllPanes()
+    {
+        if (!_gpu.Initialize())
+        {
+            if (!_gpuErrorReported)
+            {
+                _gpuErrorReported = true;
+                UpdateStatus($"GPU初期化に失敗しました: {_gpu.InitializationError}");
+            }
+            return;
+        }
+        foreach (var pane in _panes.Values)
+        {
+            if (pane.Border.Visibility != Visibility.Visible) continue;
+            DrawPane(pane);
+        }
+    }
+
+    private void DrawPane(ViewPane pane)
+    {
+        var width = pane.Overlay.ActualWidth;
+        var height = pane.Overlay.ActualHeight;
+        if (width < 16 || height < 16) return;
+        var scale = pane.Overlay.XamlRoot?.RasterizationScale ?? 1.0;
+        pane.Surface ??= new GpuRenderer.Surface(_gpu, pane.Panel);
+        if (!pane.Surface.EnsureSize(
+                (int)Math.Round(width * scale), (int)Math.Round(height * scale)))
+        {
+            if (!_gpuErrorReported)
+            {
+                _gpuErrorReported = true;
+                UpdateStatus($"GPU描画に失敗しました: {_gpu.InitializationError}");
+            }
+            return;
+        }
+        var cam = GetCamera(pane.Kind, width, height);
+        var batches = BuildBatches(cam, pane.Kind);
+        pane.Surface.Draw(cam.ViewProjection, batches, _backfaceCulling,
+            new Vector4(0.18f, 0.18f, 0.19f, 1f));
+    }
 
     private readonly record struct Rgb(double R, double G, double B)
     {
         public Rgb Scale(double factor) => new(R * factor, G * factor, B * factor);
         public Rgb Mix(Rgb other, double t) => new(
             R + (other.R - R) * t, G + (other.G - G) * t, B + (other.B - B) * t);
+        public Vector4 ToVector4(double alpha = 1) =>
+            new((float)R, (float)G, (float)B, (float)alpha);
     }
 
-    private void RenderViewport()
+    private List<GpuRenderer.Batch> BuildBatches(Camera cam, ViewKind view)
     {
-        if (_viewportBorder == null) return;
-        var actualWidth = _viewportBorder.ActualWidth;
-        var actualHeight = _viewportBorder.ActualHeight;
-        if (actualWidth < 16 || actualHeight < 16) return;
+        var background = new GpuRenderer.Batch
+            { Kind = GpuRenderer.BatchKind.OverlayTriangles };
+        var lit = new GpuRenderer.Batch { Kind = GpuRenderer.BatchKind.LitTriangles };
+        var highlight = new GpuRenderer.Batch
+            { Kind = GpuRenderer.BatchKind.HighlightTriangles };
+        var lines = new GpuRenderer.Batch { Kind = GpuRenderer.BatchKind.Lines };
+        var overlayLines = new GpuRenderer.Batch
+            { Kind = GpuRenderer.BatchKind.OverlayLines };
+        var overlayTriangles = new GpuRenderer.Batch
+            { Kind = GpuRenderer.BatchKind.OverlayTriangles };
 
-        var scale = Math.Min(1.0, Math.Min(1600 / actualWidth, 1000 / actualHeight));
-        _renderWidth = Math.Max(16, (int)(actualWidth * scale));
-        _renderHeight = Math.Max(16, (int)(actualHeight * scale));
-        if (_bitmap == null || _bitmap.PixelWidth != _renderWidth ||
-            _bitmap.PixelHeight != _renderHeight)
-        {
-            _bitmap = new WriteableBitmap(_renderWidth, _renderHeight);
-            _viewportImage.Source = _bitmap;
-            _pixels = new byte[_renderWidth * _renderHeight * 4];
-            _depth = new float[_renderWidth * _renderHeight];
-        }
+        // Background gradient (clip-space quad).
+        var topColor = new Vector4(0.30f, 0.30f, 0.32f, 1f);
+        var bottomColor = new Vector4(0.17f, 0.17f, 0.18f, 1f);
+        AddClipTriangle(background,
+            new Vector3(-1, 1, 0), new Vector3(1, 1, 0), new Vector3(1, -1, 0),
+            topColor, topColor, bottomColor);
+        AddClipTriangle(background,
+            new Vector3(-1, 1, 0), new Vector3(1, -1, 0), new Vector3(-1, -1, 0),
+            topColor, bottomColor, bottomColor);
 
-        // Background: vertical gradient, Blender-viewport style.
-        for (var y = 0; y < _renderHeight; y++)
-        {
-            var t = (double)y / _renderHeight;
-            var shade = (byte)(72 - 26 * t);
-            for (var x = 0; x < _renderWidth; x++)
-            {
-                var i = (y * _renderWidth + x) * 4;
-                _pixels[i] = shade;
-                _pixels[i + 1] = shade;
-                _pixels[i + 2] = (byte)(shade + 4);
-                _pixels[i + 3] = 255;
-            }
-        }
-        Array.Fill(_depth, float.MaxValue);
-
-        var cam = GetCamera();
-        if (_showGrid) DrawGrid(cam);
-        DrawMeshes(cam);
-        DrawGizmo(cam);
-        if (_boxSelecting)
-        {
-            DrawLineScreen(_boxStart.X, _boxStart.Y, _boxCurrent.X, _boxStart.Y,
-                new Rgb(1, 1, 1));
-            DrawLineScreen(_boxCurrent.X, _boxStart.Y, _boxCurrent.X, _boxCurrent.Y,
-                new Rgb(1, 1, 1));
-            DrawLineScreen(_boxCurrent.X, _boxCurrent.Y, _boxStart.X, _boxCurrent.Y,
-                new Rgb(1, 1, 1));
-            DrawLineScreen(_boxStart.X, _boxCurrent.Y, _boxStart.X, _boxStart.Y,
-                new Rgb(1, 1, 1));
-        }
-
-        using (var stream = _bitmap.PixelBuffer.AsStream())
-        {
-            stream.Position = 0;
-            stream.Write(_pixels, 0, _pixels.Length);
-        }
-        _bitmap.Invalidate();
-    }
-
-    private void DrawGrid(Camera cam)
-    {
-        const int extent = 10;
-        var gridColor = new Rgb(0.32, 0.32, 0.34);
-        for (var i = -extent; i <= extent; i++)
-        {
-            if (i != 0)
-            {
-                DrawWorldLine(cam, new Vector3(i, 0, -extent), new Vector3(i, 0, extent),
-                    gridColor);
-                DrawWorldLine(cam, new Vector3(-extent, 0, i), new Vector3(extent, 0, i),
-                    gridColor);
-            }
-        }
-        // Unity axis colors: X red, Z blue (Y green is drawn at the origin).
-        DrawWorldLine(cam, new Vector3(-extent, 0, 0), new Vector3(extent, 0, 0),
-            new Rgb(0.75, 0.25, 0.25));
-        DrawWorldLine(cam, new Vector3(0, 0, -extent), new Vector3(0, 0, extent),
-            new Rgb(0.25, 0.35, 0.85));
-        DrawWorldLine(cam, Vector3.Zero, new Vector3(0, 1, 0), new Rgb(0.3, 0.8, 0.3));
-    }
-
-    private void DrawWorldLine(Camera cam, Vector3 a, Vector3 b, Rgb color,
-        int thickness = 1, bool depthTest = false)
-    {
-        var viewA = ToView(cam, a);
-        var viewB = ToView(cam, b);
-        const float near = 0.05f;
-        if (viewA.Z <= near && viewB.Z <= near) return;
-        if (viewA.Z <= near || viewB.Z <= near)
-        {
-            var t = (near - viewA.Z) / (viewB.Z - viewA.Z);
-            var clipped = Vector3.Lerp(viewA, viewB, t);
-            if (viewA.Z <= near) viewA = clipped;
-            else viewB = clipped;
-        }
-        var (ax, ay) = ViewToScreen(cam, viewA);
-        var (bx, by) = ViewToScreen(cam, viewB);
-        DrawLineScreen(ax, ay, bx, by, color, thickness,
-            depthTest ? viewA.Z : null, depthTest ? viewB.Z : null);
-    }
-
-    private (double X, double Y) ViewToScreen(Camera cam, Vector3 view) =>
-        (cam.CenterX + view.X / view.Z * cam.Focal,
-            cam.CenterY - view.Y / view.Z * cam.Focal);
-
-    private void DrawMeshes(Camera cam)
-    {
-        var lightDirection = Vector3.Normalize(new Vector3(-0.45f, 0.8f, -0.55f));
         foreach (var obj in _scene.Objects)
         {
             if (!obj.Visible || obj.Vertices.Count == 0) continue;
             var matrix = obj.WorldMatrix();
             var worldVertices = obj.Vertices
                 .Select(v => Vector3.Transform(v, matrix)).ToArray();
-            var viewVertices = worldVertices.Select(v => ToView(cam, v)).ToArray();
             var vertexNormals = obj.VertexNormalsLocal()
                 .Select(n => obj.TransformDirection(n)).ToArray();
             var selected = _selectedObjects.Contains(obj.Id);
@@ -224,6 +482,7 @@ public sealed partial class MainWindow
             };
             if (selected && _mode == ComponentMode.Object)
                 baseColor = baseColor.Mix(new Rgb(1, 0.55, 0.1), 0.22);
+            var color = baseColor.ToVector4();
 
             for (var faceIndex = 0; faceIndex < obj.Faces.Count; faceIndex++)
             {
@@ -232,69 +491,72 @@ public sealed partial class MainWindow
                 var faceNormal = obj.TransformDirection(obj.FaceNormalLocal(faceIndex));
                 var facing = Vector3.Dot(faceNormal,
                     Vector3.Normalize(cam.Eye - worldVertices[face[0]]));
-                if (_backfaceCulling && facing <= 0) continue;
-
+                var normalSign = facing < 0 && !_backfaceCulling ? -1f : 1f;
                 for (var i = 1; i + 1 < face.Length; i++)
                 {
-                    var indices = new[] { face[0], face[i], face[i + 1] };
-                    var polygon = indices.Select(index => new ViewVertex(
-                        viewVertices[index],
-                        obj.SmoothShading ? vertexNormals[index] : faceNormal)).ToList();
-                    polygon = ClipNear(polygon);
-                    for (var j = 1; j + 1 < polygon.Count; j++)
+                    foreach (var index in new[] { face[0], face[i], face[i + 1] })
                     {
-                        RasterizeTriangle(cam, polygon[0], polygon[j], polygon[j + 1],
-                            baseColor, lightDirection, facing < 0);
+                        var normal = (obj.SmoothShading
+                            ? vertexNormals[index]
+                            : faceNormal) * normalSign;
+                        lit.Vertices.Add(new GpuRenderer.GpuVertex(
+                            worldVertices[index], normal, color));
                     }
                 }
-
                 if (isActive && _mode == ComponentMode.Face &&
                     _selectedFaces.Contains(faceIndex))
                 {
+                    var highlightColor = new Rgb(1, 0.55, 0.1).ToVector4(0.45);
                     for (var i = 1; i + 1 < face.Length; i++)
                     {
-                        var indices = new[] { face[0], face[i], face[i + 1] };
-                        var polygon = indices.Select(index => new ViewVertex(
-                            viewVertices[index], faceNormal)).ToList();
-                        polygon = ClipNear(polygon);
-                        for (var j = 1; j + 1 < polygon.Count; j++)
+                        foreach (var index in new[] { face[0], face[i], face[i + 1] })
                         {
-                            RasterizeHighlight(cam, polygon[0], polygon[j],
-                                polygon[j + 1], new Rgb(1, 0.55, 0.1));
+                            highlight.Vertices.Add(new GpuRenderer.GpuVertex(
+                                worldVertices[index], faceNormal, highlightColor));
                         }
                     }
                 }
             }
 
-            // Edges: always in wireframe, otherwise for selection/component modes.
             var drawEdges = _shading == ShadingMode.Wireframe || selected ||
                 (isActive && _mode != ComponentMode.Object);
             if (drawEdges)
             {
-                var edgeColor = _shading == ShadingMode.Wireframe
+                var edgeColor = (_shading == ShadingMode.Wireframe
                     ? (selected ? new Rgb(1, 0.7, 0.3) : new Rgb(0.75, 0.75, 0.78))
-                    : new Rgb(0.12, 0.12, 0.13);
+                    : new Rgb(0.12, 0.12, 0.13)).ToVector4();
                 foreach (var (a, b) in obj.GetEdges())
                 {
                     var isSelectedEdge = isActive && _mode == ComponentMode.Edge &&
                         _selectedEdges.Contains((a, b));
-                    DrawWorldLine(cam, worldVertices[a], worldVertices[b],
-                        isSelectedEdge ? new Rgb(1, 0.55, 0.1) : edgeColor,
-                        isSelectedEdge ? 3 : 1, depthTest: true);
+                    var lineColor = isSelectedEdge
+                        ? new Rgb(1, 0.55, 0.1).ToVector4()
+                        : edgeColor;
+                    lines.Vertices.Add(new GpuRenderer.GpuVertex(
+                        worldVertices[a], Vector3.UnitY, lineColor));
+                    lines.Vertices.Add(new GpuRenderer.GpuVertex(
+                        worldVertices[b], Vector3.UnitY, lineColor));
+                    if (isSelectedEdge)
+                    {
+                        // Thicken selected edges with a screen-space overlay line.
+                        AddOverlayLine(overlayLines, cam,
+                            worldVertices[a], worldVertices[b],
+                            new Rgb(1, 0.55, 0.1).ToVector4());
+                    }
                 }
             }
 
-            // Component points for the active object.
             if (isActive && _mode == ComponentMode.Vertex)
             {
                 for (var i = 0; i < worldVertices.Length; i++)
                 {
                     if (Project(cam, worldVertices[i]) is not { } p) continue;
-                    var color = _selectedVertices.Contains(i)
+                    var pointColor = _selectedVertices.Contains(i)
                         ? new Rgb(1, 0.55, 0.1)
                         : new Rgb(0.1, 0.1, 0.1);
-                    FillSquare(p.X, p.Y, _selectedVertices.Contains(i) ? 4 : 3,
-                        color, p.Depth);
+                    AddOverlaySquare(overlayTriangles, cam, p.X, p.Y,
+                        _selectedVertices.Contains(i) ? 4 : 3,
+                        pointColor.ToVector4());
                 }
             }
             else if (isActive && _mode == ComponentMode.Face)
@@ -303,170 +565,69 @@ public sealed partial class MainWindow
                 {
                     var center = obj.TransformPoint(obj.FaceCenterLocal(i));
                     if (Project(cam, center) is not { } p) continue;
-                    FillSquare(p.X, p.Y, 2,
-                        _selectedFaces.Contains(i)
+                    AddOverlaySquare(overlayTriangles, cam, p.X, p.Y, 2,
+                        (_selectedFaces.Contains(i)
                             ? new Rgb(1, 0.55, 0.1)
-                            : new Rgb(0.15, 0.15, 0.15), p.Depth);
+                            : new Rgb(0.15, 0.15, 0.15)).ToVector4());
                 }
             }
         }
+
+        if (_showGrid) AddGrid(lines, view);
+        AddGizmo(cam, overlayLines, overlayTriangles);
+
+        if (_boxSelecting && view == _dragView)
+        {
+            var white = new Vector4(1, 1, 1, 1);
+            AddClipLine(overlayLines, cam, _boxStart, new Point(_boxCurrent.X, _boxStart.Y), white);
+            AddClipLine(overlayLines, cam, new Point(_boxCurrent.X, _boxStart.Y), _boxCurrent, white);
+            AddClipLine(overlayLines, cam, _boxCurrent, new Point(_boxStart.X, _boxCurrent.Y), white);
+            AddClipLine(overlayLines, cam, new Point(_boxStart.X, _boxCurrent.Y), _boxStart, white);
+        }
+
+        return new List<GpuRenderer.Batch>
+        {
+            background, lit, highlight, lines, overlayTriangles, overlayLines,
+        };
     }
 
-    private readonly record struct ViewVertex(Vector3 View, Vector3 Normal);
-
-    private static List<ViewVertex> ClipNear(List<ViewVertex> polygon)
+    private void AddGrid(GpuRenderer.Batch lines, ViewKind view)
     {
-        const float near = 0.05f;
-        var result = new List<ViewVertex>();
-        for (var i = 0; i < polygon.Count; i++)
+        const int extent = 10;
+        var gridColor = new Rgb(0.32, 0.32, 0.34).ToVector4();
+        void AddLine(Vector3 a, Vector3 b, Vector4 color)
         {
-            var current = polygon[i];
-            var previous = polygon[(i - 1 + polygon.Count) % polygon.Count];
-            var currentInside = current.View.Z >= near;
-            var previousInside = previous.View.Z >= near;
-            if (currentInside != previousInside)
+            lines.Vertices.Add(new GpuRenderer.GpuVertex(a, Vector3.UnitY, color));
+            lines.Vertices.Add(new GpuRenderer.GpuVertex(b, Vector3.UnitY, color));
+        }
+
+        // Grid plane faces the view: XZ for Persp/Top, XY for Front, ZY for Side.
+        for (var i = -extent; i <= extent; i++)
+        {
+            if (i == 0) continue;
+            switch (view)
             {
-                var t = (near - previous.View.Z) / (current.View.Z - previous.View.Z);
-                result.Add(new ViewVertex(
-                    Vector3.Lerp(previous.View, current.View, t),
-                    Vector3.Lerp(previous.Normal, current.Normal, t)));
-            }
-            if (currentInside) result.Add(current);
-        }
-        return result;
-    }
-
-    private void RasterizeTriangle(Camera cam, ViewVertex a, ViewVertex b, ViewVertex c,
-        Rgb baseColor, Vector3 lightDirection, bool flipNormal)
-    {
-        var (ax, ay) = ViewToScreen(cam, a.View);
-        var (bx, by) = ViewToScreen(cam, b.View);
-        var (cx, cy) = ViewToScreen(cam, c.View);
-        var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-        if (Math.Abs(area) < 1e-9) return;
-
-        var minX = Math.Max(0, (int)Math.Floor(Math.Min(ax, Math.Min(bx, cx))));
-        var maxX = Math.Min(_renderWidth - 1, (int)Math.Ceiling(Math.Max(ax, Math.Max(bx, cx))));
-        var minY = Math.Max(0, (int)Math.Floor(Math.Min(ay, Math.Min(by, cy))));
-        var maxY = Math.Min(_renderHeight - 1, (int)Math.Ceiling(Math.Max(ay, Math.Max(by, cy))));
-        var invA = 1.0 / a.View.Z;
-        var invB = 1.0 / b.View.Z;
-        var invC = 1.0 / c.View.Z;
-
-        for (var y = minY; y <= maxY; y++)
-        for (var x = minX; x <= maxX; x++)
-        {
-            var px = x + 0.5;
-            var py = y + 0.5;
-            var w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
-            var w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
-            var w2 = 1 - w0 - w1;
-            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-            var invDepth = w0 * invA + w1 * invB + w2 * invC;
-            if (invDepth <= 0) continue;
-            var depth = (float)(1.0 / invDepth);
-            var pixelIndex = y * _renderWidth + x;
-            if (depth >= _depth[pixelIndex]) continue;
-
-            var normal = a.Normal * (float)(w0 * invA / invDepth)
-                + b.Normal * (float)(w1 * invB / invDepth)
-                + c.Normal * (float)(w2 * invC / invDepth);
-            if (normal.LengthSquared() > 1e-9f) normal = Vector3.Normalize(normal);
-            if (flipNormal) normal = -normal;
-            var diffuse = Math.Max(0f, Vector3.Dot(normal, lightDirection));
-            var shade = _shading == ShadingMode.Wireframe
-                ? 1.0
-                : 0.32 + 0.68 * diffuse;
-            _depth[pixelIndex] = depth;
-            WritePixel(x, y, baseColor.Scale(shade));
-        }
-    }
-
-    private void RasterizeHighlight(Camera cam, ViewVertex a, ViewVertex b, ViewVertex c,
-        Rgb color)
-    {
-        var (ax, ay) = ViewToScreen(cam, a.View);
-        var (bx, by) = ViewToScreen(cam, b.View);
-        var (cx, cy) = ViewToScreen(cam, c.View);
-        var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-        if (Math.Abs(area) < 1e-9) return;
-        var minX = Math.Max(0, (int)Math.Floor(Math.Min(ax, Math.Min(bx, cx))));
-        var maxX = Math.Min(_renderWidth - 1, (int)Math.Ceiling(Math.Max(ax, Math.Max(bx, cx))));
-        var minY = Math.Max(0, (int)Math.Floor(Math.Min(ay, Math.Min(by, cy))));
-        var maxY = Math.Min(_renderHeight - 1, (int)Math.Ceiling(Math.Max(ay, Math.Max(by, cy))));
-        var depth = Math.Min(a.View.Z, Math.Min(b.View.Z, c.View.Z));
-        for (var y = minY; y <= maxY; y++)
-        for (var x = minX; x <= maxX; x++)
-        {
-            var px = x + 0.5;
-            var py = y + 0.5;
-            var w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) / area;
-            var w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) / area;
-            if (w0 < 0 || w1 < 0 || w0 + w1 > 1) continue;
-            if (depth > _depth[y * _renderWidth + x] + 0.05f) continue;
-            BlendPixel(x, y, color, 0.45);
-        }
-    }
-
-    private void WritePixel(int x, int y, Rgb color)
-    {
-        var i = (y * _renderWidth + x) * 4;
-        _pixels[i] = ToByte(color.B);
-        _pixels[i + 1] = ToByte(color.G);
-        _pixels[i + 2] = ToByte(color.R);
-        _pixels[i + 3] = 255;
-    }
-
-    private void BlendPixel(int x, int y, Rgb color, double alpha)
-    {
-        var i = (y * _renderWidth + x) * 4;
-        _pixels[i] = ToByte(color.B * alpha + _pixels[i] / 255.0 * (1 - alpha));
-        _pixels[i + 1] = ToByte(color.G * alpha + _pixels[i + 1] / 255.0 * (1 - alpha));
-        _pixels[i + 2] = ToByte(color.R * alpha + _pixels[i + 2] / 255.0 * (1 - alpha));
-    }
-
-    private static byte ToByte(double value) =>
-        (byte)Math.Clamp(Math.Round(value * 255), 0, 255);
-
-    private void DrawLineScreen(double x0, double y0, double x1, double y1, Rgb color,
-        int thickness = 1, double? depth0 = null, double? depth1 = null)
-    {
-        var steps = (int)Math.Max(Math.Abs(x1 - x0), Math.Abs(y1 - y0));
-        if (steps == 0) steps = 1;
-        if (steps > 20000) return;
-        for (var i = 0; i <= steps; i++)
-        {
-            var t = (double)i / steps;
-            var x = (int)Math.Round(x0 + (x1 - x0) * t);
-            var y = (int)Math.Round(y0 + (y1 - y0) * t);
-            double? depth = depth0.HasValue && depth1.HasValue
-                ? depth0.Value + (depth1.Value - depth0.Value) * t
-                : null;
-            for (var dy = 0; dy < thickness; dy++)
-            for (var dx = 0; dx < thickness; dx++)
-            {
-                var px = x + dx - thickness / 2;
-                var py = y + dy - thickness / 2;
-                if (px < 0 || py < 0 || px >= _renderWidth || py >= _renderHeight)
-                    continue;
-                if (depth.HasValue &&
-                    depth.Value > _depth[py * _renderWidth + px] + 0.03)
-                    continue;
-                WritePixel(px, py, color);
+                case ViewKind.Front:
+                    AddLine(new Vector3(i, -extent, 0), new Vector3(i, extent, 0), gridColor);
+                    AddLine(new Vector3(-extent, i, 0), new Vector3(extent, i, 0), gridColor);
+                    break;
+                case ViewKind.Side:
+                    AddLine(new Vector3(0, -extent, i), new Vector3(0, extent, i), gridColor);
+                    AddLine(new Vector3(0, i, -extent), new Vector3(0, i, extent), gridColor);
+                    break;
+                default:
+                    AddLine(new Vector3(i, 0, -extent), new Vector3(i, 0, extent), gridColor);
+                    AddLine(new Vector3(-extent, 0, i), new Vector3(extent, 0, i), gridColor);
+                    break;
             }
         }
-    }
-
-    private void FillSquare(double centerX, double centerY, int radius, Rgb color,
-        double depth)
-    {
-        for (var y = (int)centerY - radius; y <= (int)centerY + radius; y++)
-        for (var x = (int)centerX - radius; x <= (int)centerX + radius; x++)
-        {
-            if (x < 0 || y < 0 || x >= _renderWidth || y >= _renderHeight) continue;
-            if (depth > _depth[y * _renderWidth + x] + 0.05) continue;
-            WritePixel(x, y, color);
-        }
+        // Unity axis colors: X red, Y green, Z blue.
+        AddLine(new Vector3(-extent, 0, 0), new Vector3(extent, 0, 0),
+            new Rgb(0.75, 0.25, 0.25).ToVector4());
+        AddLine(new Vector3(0, -extent, 0), new Vector3(0, extent, 0),
+            new Rgb(0.3, 0.8, 0.3).ToVector4());
+        AddLine(new Vector3(0, 0, -extent), new Vector3(0, 0, extent),
+            new Rgb(0.25, 0.35, 0.85).ToVector4());
     }
 
     private Vector3 SelectionCenter()
@@ -508,12 +669,17 @@ public sealed partial class MainWindow
         return result;
     }
 
-    private void DrawGizmo(Camera cam)
+    private float GizmoLength(Camera cam) => cam.IsOrtho
+        ? (float)(1.0 / cam.OrthoScale * cam.Height * 0.18)
+        : (float)(_camDistance * 0.16);
+
+    private void AddGizmo(Camera cam, GpuRenderer.Batch overlayLines,
+        GpuRenderer.Batch overlayTriangles)
     {
         if (_tool == Tool.Select) return;
         if (_selectedObjects.Count == 0 && _mode == ComponentMode.Object) return;
         var center = SelectionCenter();
-        var length = (float)(_camDistance * 0.16);
+        var length = GizmoLength(cam);
         var axes = new[]
         {
             (Axis.X, Vector3.UnitX, new Rgb(0.9, 0.25, 0.25)),
@@ -523,44 +689,146 @@ public sealed partial class MainWindow
         foreach (var (axis, direction, color) in axes)
         {
             var dimmed = _axisConstraint != Axis.None && _axisConstraint != axis;
-            var drawColor = dimmed ? color.Scale(0.35) : color;
-            if (_tool == Tool.Rotate)
+            var drawColor = (dimmed ? color.Scale(0.35) : color).ToVector4();
+            var end = center + direction * length;
+            switch (_tool)
             {
-                // Rotation ring in the plane perpendicular to the axis.
-                var tangent = Math.Abs(direction.Y) > 0.9f
-                    ? Vector3.UnitX
-                    : Vector3.Normalize(Vector3.Cross(Vector3.UnitY, direction));
-                var bitangent = Vector3.Cross(direction, tangent);
-                var previous = center + tangent * length;
-                for (var i = 1; i <= 48; i++)
+                case Tool.Move:
                 {
-                    var angle = i / 48.0 * Math.PI * 2;
-                    var point = center
-                        + tangent * (float)(Math.Cos(angle) * length)
-                        + bitangent * (float)(Math.Sin(angle) * length);
-                    DrawWorldLine(cam, previous, point, drawColor, 2);
-                    previous = point;
+                    // Arrow handle: shaft line + cone arrowhead.
+                    var coneLength = length * 0.28f;
+                    var coneRadius = length * 0.07f;
+                    var coneBase = end - direction * coneLength;
+                    AddOverlayLine(overlayLines, cam, center, coneBase, drawColor);
+                    var tangent = Math.Abs(direction.Y) > 0.9f
+                        ? Vector3.UnitX
+                        : Vector3.Normalize(Vector3.Cross(Vector3.UnitY, direction));
+                    var bitangent = Vector3.Cross(direction, tangent);
+                    const int segments = 12;
+                    for (var i = 0; i < segments; i++)
+                    {
+                        var angle0 = i / (double)segments * Math.PI * 2;
+                        var angle1 = (i + 1) / (double)segments * Math.PI * 2;
+                        var p0 = coneBase
+                            + tangent * (float)(Math.Cos(angle0) * coneRadius)
+                            + bitangent * (float)(Math.Sin(angle0) * coneRadius);
+                        var p1 = coneBase
+                            + tangent * (float)(Math.Cos(angle1) * coneRadius)
+                            + bitangent * (float)(Math.Sin(angle1) * coneRadius);
+                        AddOverlayTriangle(overlayTriangles, cam, p0, p1, end,
+                            drawColor);
+                        AddOverlayTriangle(overlayTriangles, cam, coneBase, p1, p0,
+                            drawColor);
+                    }
+                    break;
                 }
-            }
-            else
-            {
-                var end = center + direction * length;
-                DrawWorldLine(cam, center, end, drawColor, 2);
-                if (Project(cam, end) is { } p)
-                    FillSquare(p.X, p.Y, _tool == Tool.Scale ? 5 : 3, drawColor,
-                        double.MinValue);
+                case Tool.Scale:
+                {
+                    // Square handle (distinct from the move arrow).
+                    AddOverlayLine(overlayLines, cam, center, end, drawColor);
+                    if (Project(cam, end) is { } p)
+                        AddOverlaySquare(overlayTriangles, cam, p.X, p.Y, 5,
+                            drawColor);
+                    break;
+                }
+                case Tool.Rotate:
+                {
+                    var tangent = Math.Abs(direction.Y) > 0.9f
+                        ? Vector3.UnitX
+                        : Vector3.Normalize(Vector3.Cross(Vector3.UnitY, direction));
+                    var bitangent = Vector3.Cross(direction, tangent);
+                    var previous = center + tangent * length;
+                    for (var i = 1; i <= 48; i++)
+                    {
+                        var angle = i / 48.0 * Math.PI * 2;
+                        var point = center
+                            + tangent * (float)(Math.Cos(angle) * length)
+                            + bitangent * (float)(Math.Sin(angle) * length);
+                        AddOverlayLine(overlayLines, cam, previous, point, drawColor);
+                        previous = point;
+                    }
+                    break;
+                }
             }
         }
         if (Project(cam, center) is { } centerPoint)
-            FillSquare(centerPoint.X, centerPoint.Y, 3, new Rgb(1, 1, 1),
-                double.MinValue);
+            AddOverlaySquare(overlayTriangles, cam, centerPoint.X, centerPoint.Y, 3,
+                new Vector4(1, 1, 1, 1));
+    }
+
+    // ---------- overlay helpers (clip space) ----------
+
+    private static Vector3 ScreenToClip(Camera cam, double x, double y) => new(
+        (float)(x / cam.Width * 2 - 1),
+        (float)(1 - y / cam.Height * 2),
+        0);
+
+    private Vector3? WorldToClip(Camera cam, Vector3 world) =>
+        Project(cam, world) is { } p ? ScreenToClip(cam, p.X, p.Y) : null;
+
+    private static void AddClipTriangle(GpuRenderer.Batch batch,
+        Vector3 a, Vector3 b, Vector3 c,
+        Vector4 colorA, Vector4 colorB, Vector4 colorC)
+    {
+        batch.Vertices.Add(new GpuRenderer.GpuVertex(a, Vector3.UnitY, colorA));
+        batch.Vertices.Add(new GpuRenderer.GpuVertex(b, Vector3.UnitY, colorB));
+        batch.Vertices.Add(new GpuRenderer.GpuVertex(c, Vector3.UnitY, colorC));
+    }
+
+    private void AddOverlayTriangle(GpuRenderer.Batch batch, Camera cam,
+        Vector3 a, Vector3 b, Vector3 c, Vector4 color)
+    {
+        if (WorldToClip(cam, a) is not { } clipA ||
+            WorldToClip(cam, b) is not { } clipB ||
+            WorldToClip(cam, c) is not { } clipC)
+            return;
+        AddClipTriangle(batch, clipA, clipB, clipC, color, color, color);
+    }
+
+    private void AddOverlayLine(GpuRenderer.Batch batch, Camera cam,
+        Vector3 a, Vector3 b, Vector4 color)
+    {
+        if (WorldToClip(cam, a) is not { } clipA ||
+            WorldToClip(cam, b) is not { } clipB)
+            return;
+        batch.Vertices.Add(new GpuRenderer.GpuVertex(clipA, Vector3.UnitY, color));
+        batch.Vertices.Add(new GpuRenderer.GpuVertex(clipB, Vector3.UnitY, color));
+    }
+
+    private void AddClipLine(GpuRenderer.Batch batch, Camera cam,
+        Point a, Point b, Vector4 color)
+    {
+        batch.Vertices.Add(new GpuRenderer.GpuVertex(
+            ScreenToClip(cam, a.X, a.Y), Vector3.UnitY, color));
+        batch.Vertices.Add(new GpuRenderer.GpuVertex(
+            ScreenToClip(cam, b.X, b.Y), Vector3.UnitY, color));
+    }
+
+    private void AddOverlaySquare(GpuRenderer.Batch batch, Camera cam,
+        double centerX, double centerY, double radius, Vector4 color)
+    {
+        var topLeft = ScreenToClip(cam, centerX - radius, centerY - radius);
+        var topRight = ScreenToClip(cam, centerX + radius, centerY - radius);
+        var bottomRight = ScreenToClip(cam, centerX + radius, centerY + radius);
+        var bottomLeft = ScreenToClip(cam, centerX - radius, centerY + radius);
+        AddClipTriangle(batch, topLeft, topRight, bottomRight, color, color, color);
+        AddClipTriangle(batch, topLeft, bottomRight, bottomLeft, color, color, color);
     }
 
     // ---------- picking ----------
 
-    private (MeshObject Object, int Face, double Distance)? PickObject(Point point)
+    private Camera PaneCamera(ViewKind view)
     {
-        var cam = GetCamera();
+        var pane = _panes[view];
+        return GetCamera(view,
+            Math.Max(1, pane.Overlay.ActualWidth),
+            Math.Max(1, pane.Overlay.ActualHeight));
+    }
+
+    private (MeshObject Object, int Face, double Distance)? PickObject(
+        ViewKind view, Point point)
+    {
+        var cam = PaneCamera(view);
         var (origin, direction) = ScreenRay(cam, point);
         (MeshObject, int, double)? best = null;
         foreach (var obj in _scene.Objects)
@@ -621,10 +889,10 @@ public sealed partial class MainWindow
         return t > 1e-6f;
     }
 
-    private int? PickVertex(Point point)
+    private int? PickVertex(ViewKind view, Point point)
     {
         if (ActiveObject is not { } obj) return null;
-        var cam = GetCamera();
+        var cam = PaneCamera(view);
         int? best = null;
         var bestDistance = 14.0;
         for (var i = 0; i < obj.Vertices.Count; i++)
@@ -642,10 +910,10 @@ public sealed partial class MainWindow
         return best;
     }
 
-    private (int A, int B)? PickEdge(Point point)
+    private (int A, int B)? PickEdge(ViewKind view, Point point)
     {
         if (ActiveObject is not { } obj) return null;
-        var cam = GetCamera();
+        var cam = PaneCamera(view);
         (int, int)? best = null;
         var bestDistance = 10.0;
         foreach (var (a, b) in obj.GetEdges())
@@ -677,15 +945,15 @@ public sealed partial class MainWindow
         return Math.Sqrt(dx * dx + dy * dy);
     }
 
-    private Axis PickGizmoAxis(Point point)
+    private Axis PickGizmoAxis(ViewKind view, Point point)
     {
         if (_tool == Tool.Select || _tool == Tool.Rotate) return Axis.None;
-        var cam = GetCamera();
+        var cam = PaneCamera(view);
         var center = SelectionCenter();
-        var length = (float)(_camDistance * 0.16);
+        var length = GizmoLength(cam);
         if (Project(cam, center) is not { } centerPoint) return Axis.None;
         var best = Axis.None;
-        var bestDistance = 12.0;
+        var bestDistance = 14.0;
         foreach (var (axis, direction) in new[]
                  {
                      (Axis.X, Vector3.UnitX),
@@ -719,6 +987,7 @@ public sealed partial class MainWindow
     }
 
     private DragKind _dragKind = DragKind.None;
+    private ViewKind _dragView = ViewKind.Perspective;
     private Point _dragStart;
     private Point _dragLast;
     private bool _dragMoved;
@@ -734,22 +1003,16 @@ public sealed partial class MainWindow
     private Point _boxStart;
     private Point _boxCurrent;
 
-    private Point ToRenderPoint(Point point)
-    {
-        var scaleX = _viewportBorder.ActualWidth > 0
-            ? _renderWidth / _viewportBorder.ActualWidth
-            : 1;
-        var scaleY = _viewportBorder.ActualHeight > 0
-            ? _renderHeight / _viewportBorder.ActualHeight
-            : 1;
-        return new Point(point.X * scaleX, point.Y * scaleY);
-    }
-
-    private void OnViewportPointerPressed(object sender, PointerRoutedEventArgs e)
+    private void OnViewportPointerPressed(ViewKind view, PointerRoutedEventArgs e)
     {
         _root.Focus(FocusState.Programmatic);
-        var current = e.GetCurrentPoint(_viewportBorder);
-        var point = ToRenderPoint(current.Position);
+        _activeView = view;
+        _hoverView = view;
+        _dragView = view;
+        UpdatePaneBorders();
+        var pane = _panes[view];
+        var current = e.GetCurrentPoint(pane.Overlay);
+        var point = current.Position;
         var properties = current.Properties;
         var alt = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Menu);
         _dragShift = e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift);
@@ -757,7 +1020,8 @@ public sealed partial class MainWindow
         _dragLast = point;
         _dragMoved = false;
 
-        if (alt && properties.IsLeftButtonPressed) _dragKind = DragKind.Orbit;
+        if (alt && properties.IsLeftButtonPressed)
+            _dragKind = view == ViewKind.Perspective ? DragKind.Orbit : DragKind.Pan;
         else if (alt && properties.IsMiddleButtonPressed) _dragKind = DragKind.Pan;
         else if (alt && properties.IsRightButtonPressed) _dragKind = DragKind.Dolly;
         else if (properties.IsMiddleButtonPressed) _dragKind = DragKind.Pan;
@@ -772,7 +1036,7 @@ public sealed partial class MainWindow
             else
             {
                 _dragKind = DragKind.Transform;
-                BeginTransformDrag(point);
+                BeginTransformDrag(view, point);
             }
         }
         else if (properties.IsRightButtonPressed)
@@ -784,15 +1048,15 @@ public sealed partial class MainWindow
             _dragKind = DragKind.None;
             return;
         }
-        _viewportBorder.CapturePointer(e.Pointer);
+        pane.Overlay.CapturePointer(e.Pointer);
         e.Handled = true;
     }
 
-    private void BeginTransformDrag(Point point)
+    private void BeginTransformDrag(ViewKind view, Point point)
     {
         _dragSnapshot = _scene.Clone();
         _dragHistoryPushed = false;
-        _dragAxis = PickGizmoAxis(point);
+        _dragAxis = PickGizmoAxis(view, point);
         if (_dragAxis == Axis.None) _dragAxis = _axisConstraint;
         _dragCenter = SelectionCenter();
         _dragObjectStart = SelectedObjects.ToDictionary(
@@ -800,10 +1064,16 @@ public sealed partial class MainWindow
         _dragVertexStart = ActiveObject?.Vertices.ToList() ?? new List<Vector3>();
     }
 
-    private void OnViewportPointerMoved(object sender, PointerRoutedEventArgs e)
+    private void OnViewportPointerMoved(ViewKind view, PointerRoutedEventArgs e)
     {
-        if (_dragKind == DragKind.None) return;
-        var point = ToRenderPoint(e.GetCurrentPoint(_viewportBorder).Position);
+        _hoverView = view;
+        if (_dragKind == DragKind.None)
+        {
+            UpdatePaneBorders();
+            return;
+        }
+        var pane = _panes[_dragView];
+        var point = e.GetCurrentPoint(pane.Overlay).Position;
         var dx = point.X - _dragLast.X;
         var dy = point.Y - _dragLast.Y;
         if (Math.Abs(point.X - _dragStart.X) + Math.Abs(point.Y - _dragStart.Y) > 4)
@@ -813,7 +1083,7 @@ public sealed partial class MainWindow
         switch (_dragKind)
         {
             case DragKind.Orbit:
-                // Maya tumble.
+                // Maya tumble (perspective only).
                 _camYawDeg -= dx * 0.45;
                 _camPitchDeg = Math.Clamp(_camPitchDeg + dy * 0.45, -89, 89);
                 RenderViewport();
@@ -821,17 +1091,20 @@ public sealed partial class MainWindow
             case DragKind.Pan:
             {
                 // Maya track.
-                var cam = GetCamera();
-                var worldPerPixel = 2 * _camDistance *
-                    Math.Tan(22.5 * Math.PI / 180.0) / Math.Max(1, _renderHeight);
-                _camTarget -= cam.Right * (float)(dx * worldPerPixel);
-                _camTarget += cam.Up * (float)(dy * worldPerPixel);
+                var cam = PaneCamera(_dragView);
+                var worldPerPixel = cam.IsOrtho
+                    ? 1.0 / cam.OrthoScale
+                    : 2 * _camDistance * Math.Tan(22.5 * Math.PI / 180.0) /
+                      Math.Max(1, cam.Height);
+                var delta = -cam.Right * (float)(dx * worldPerPixel)
+                    + cam.Up * (float)(dy * worldPerPixel);
+                if (_dragView == ViewKind.Perspective) _camTarget += delta;
+                else _orthoStates[_dragView].Target += delta;
                 RenderViewport();
                 break;
             }
             case DragKind.Dolly:
-                _camDistance = Math.Clamp(
-                    _camDistance * Math.Exp((dx + dy) * 0.005), 0.2, 500);
+                ZoomView(_dragView, Math.Exp((dx + dy) * 0.005));
                 RenderViewport();
                 break;
             case DragKind.BoxSelect:
@@ -845,6 +1118,19 @@ public sealed partial class MainWindow
         }
         _dragLast = point;
         e.Handled = true;
+    }
+
+    private void ZoomView(ViewKind view, double factor)
+    {
+        if (view == ViewKind.Perspective)
+        {
+            _camDistance = Math.Clamp(_camDistance * factor, 0.2, 500);
+        }
+        else
+        {
+            var state = _orthoStates[view];
+            state.HalfHeight = Math.Clamp(state.HalfHeight * factor, 0.1, 100);
+        }
     }
 
     private void ApplyTransformDrag(Point point, bool snap)
@@ -911,7 +1197,7 @@ public sealed partial class MainWindow
 
     private Vector3 MoveDelta(Point point)
     {
-        var cam = GetCamera();
+        var cam = PaneCamera(_dragView);
         var start = PlaneIntersection(cam, _dragStart, _dragCenter);
         var current = PlaneIntersection(cam, point, _dragCenter);
         return current - start;
@@ -1040,33 +1326,34 @@ public sealed partial class MainWindow
         return Vector3.Transform(world, inverse);
     }
 
-    private void OnViewportPointerReleased(object sender, PointerRoutedEventArgs e)
+    private void OnViewportPointerReleased(ViewKind view, PointerRoutedEventArgs e)
     {
-        var point = ToRenderPoint(e.GetCurrentPoint(_viewportBorder).Position);
+        var pane = _panes[_dragView];
+        var point = e.GetCurrentPoint(pane.Overlay).Position;
         var kind = _dragKind;
         _dragKind = DragKind.None;
-        _viewportBorder.ReleasePointerCapture(e.Pointer);
+        pane.Overlay.ReleasePointerCapture(e.Pointer);
 
         switch (kind)
         {
             case DragKind.BoxSelect:
                 _boxSelecting = false;
-                if (_dragMoved) ApplyBoxSelection();
-                else ClickSelect(point, _dragShift);
+                if (_dragMoved) ApplyBoxSelection(_dragView);
+                else ClickSelect(_dragView, point, _dragShift);
                 RefreshAll();
                 break;
             case DragKind.Transform:
-                if (!_dragMoved) ClickSelect(point, _dragShift);
+                if (!_dragMoved) ClickSelect(_dragView, point, _dragShift);
                 RefreshAll();
                 break;
             case DragKind.MaybeClick:
                 if (!_dragMoved)
                 {
                     var flyout = BuildViewportFlyout();
-                    flyout.ShowAt(_viewportBorder,
+                    flyout.ShowAt(pane.Overlay,
                         new FlyoutShowOptions
                         {
-                            Position = e.GetCurrentPoint(_viewportBorder).Position,
+                            Position = e.GetCurrentPoint(pane.Overlay).Position,
                         });
                 }
                 break;
@@ -1075,11 +1362,11 @@ public sealed partial class MainWindow
         e.Handled = true;
     }
 
-    private void ClickSelect(Point point, bool additive)
+    private void ClickSelect(ViewKind view, Point point, bool additive)
     {
         if (_mode == ComponentMode.Object)
         {
-            if (PickObject(point) is { } hit)
+            if (PickObject(view, point) is { } hit)
             {
                 if (additive && _selectedObjects.Contains(hit.Object.Id))
                 {
@@ -1102,19 +1389,18 @@ public sealed partial class MainWindow
             return;
         }
 
-        // Component modes.
         var handled = false;
         switch (_mode)
         {
             case ComponentMode.Vertex:
-                if (PickVertex(point) is { } vertex)
+                if (PickVertex(view, point) is { } vertex)
                 {
                     ToggleSelection(_selectedVertices, vertex, additive);
                     handled = true;
                 }
                 break;
             case ComponentMode.Edge:
-                if (PickEdge(point) is { } edge)
+                if (PickEdge(view, point) is { } edge)
                 {
                     ToggleSelection(_selectedEdges, edge, additive);
                     handled = true;
@@ -1123,7 +1409,7 @@ public sealed partial class MainWindow
             case ComponentMode.Face:
                 if (ActiveObject is { } active)
                 {
-                    var cam = GetCamera();
+                    var cam = PaneCamera(view);
                     var (origin, direction) = ScreenRay(cam, point);
                     if (PickMesh(active, origin, direction) is { } faceHit)
                     {
@@ -1135,8 +1421,7 @@ public sealed partial class MainWindow
         }
         if (!handled)
         {
-            // Clicking another object switches the active object.
-            if (PickObject(point) is { } hit && hit.Object.Id != _activeObjectId)
+            if (PickObject(view, point) is { } hit && hit.Object.Id != _activeObjectId)
             {
                 SelectObject(hit.Object.Id, additive: false);
             }
@@ -1161,14 +1446,14 @@ public sealed partial class MainWindow
         }
     }
 
-    private void ApplyBoxSelection()
+    private void ApplyBoxSelection(ViewKind view)
     {
         var minX = Math.Min(_boxStart.X, _boxCurrent.X);
         var maxX = Math.Max(_boxStart.X, _boxCurrent.X);
         var minY = Math.Min(_boxStart.Y, _boxCurrent.Y);
         var maxY = Math.Max(_boxStart.Y, _boxCurrent.Y);
         bool Inside(Point p) => p.X >= minX && p.X <= maxX && p.Y >= minY && p.Y <= maxY;
-        var cam = GetCamera();
+        var cam = PaneCamera(view);
 
         if (_mode == ComponentMode.Object)
         {
@@ -1219,11 +1504,13 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnViewportPointerWheel(object sender, PointerRoutedEventArgs e)
+    private void OnViewportPointerWheel(ViewKind view, PointerRoutedEventArgs e)
     {
-        var delta = e.GetCurrentPoint(_viewportBorder).Properties.MouseWheelDelta;
+        _hoverView = view;
+        var delta = e.GetCurrentPoint(_panes[view].Overlay)
+            .Properties.MouseWheelDelta;
         // Maya dolly.
-        _camDistance = Math.Clamp(_camDistance * Math.Exp(-delta * 0.0012), 0.2, 500);
+        ZoomView(view, Math.Exp(-delta * 0.0012));
         RenderViewport();
         e.Handled = true;
     }
@@ -1233,9 +1520,9 @@ public sealed partial class MainWindow
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (FocusManager.GetFocusedElement() is TextBox or NumberBox) return;
-        var ctrl = e.KeyStatus.IsMenuKeyDown == false &&
-            (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
-                VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down));
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
         switch (e.Key)
         {
