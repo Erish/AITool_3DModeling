@@ -995,16 +995,24 @@ public sealed partial class MainWindow
         if (file == null) return;
         try
         {
+            var options = new FbxExportOptions
+            {
+                Scale = _settings.FbxExportScale,
+                ApplyModifiers = _settings.FbxApplyModifiers,
+                IncludeHiddenObjects = _settings.FbxIncludeHiddenObjects,
+                Triangulate = _settings.FbxTriangulate,
+            };
             if (binary)
             {
-                var bytes = Fbx.ExportBinary(_scene);
+                var bytes = Fbx.ExportBinary(_scene, options);
                 var buffer = Windows.Security.Cryptography.CryptographicBuffer
                     .CreateFromByteArray(bytes);
                 await FileIO.WriteBufferAsync(file, buffer);
             }
             else
             {
-                await FileIO.WriteTextAsync(file, Fbx.ExportAscii(_scene));
+                await FileIO.WriteTextAsync(file,
+                    Fbx.ExportAscii(_scene, options));
             }
             UpdateStatus($"FBXを書き出しました: {file.Name}" +
                          $" ({(binary ? "バイナリ" : "ASCII")}, Unity座標→FBX軸変換済み)");

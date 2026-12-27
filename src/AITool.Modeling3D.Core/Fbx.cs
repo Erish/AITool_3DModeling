@@ -19,6 +19,22 @@ namespace AITool.Modeling3D.Core;
 /// transforms. Skinning, animation, cameras and lights are not imported;
 /// models under a transformed parent have the parent transform baked in.
 /// </summary>
+/// <summary>Options for FBX export (settings screen).</summary>
+public sealed class FbxExportOptions
+{
+    /// <summary>Uniform scale applied to vertices and positions.</summary>
+    public double Scale { get; set; } = 1.0;
+
+    /// <summary>Bake the modifier stack into the exported geometry.</summary>
+    public bool ApplyModifiers { get; set; } = true;
+
+    /// <summary>Export hidden objects too (with Visibility 0).</summary>
+    public bool IncludeHiddenObjects { get; set; }
+
+    /// <summary>Triangulate polygon faces on export.</summary>
+    public bool Triangulate { get; set; }
+}
+
 public static class Fbx
 {
     internal sealed class Node
@@ -45,14 +61,20 @@ public static class Fbx
 
     // ---------- export ----------
 
-    public static byte[] ExportBinary(SceneDocument scene) =>
-        FbxBinaryWriter.Write(BuildTree(scene));
+    public static byte[] ExportBinary(SceneDocument scene,
+        FbxExportOptions? options = null) =>
+        FbxBinaryWriter.Write(BuildTree(scene, options ?? new()));
 
-    public static string ExportAscii(SceneDocument scene) =>
-        FbxAsciiWriter.Write(BuildTree(scene));
+    public static string ExportAscii(SceneDocument scene,
+        FbxExportOptions? options = null) =>
+        FbxAsciiWriter.Write(BuildTree(scene, options ?? new()));
 
-    private static List<Node> BuildTree(SceneDocument scene)
+    private static List<Node> BuildTree(SceneDocument scene,
+        FbxExportOptions options)
     {
+        var exportObjects = scene.Objects
+            .Where(o => options.IncludeHiddenObjects || o.Visible)
+            .ToList();
         var roots = new List<Node>();
 
         var header = new Node("FBXHeaderExtension");
@@ -94,26 +116,26 @@ public static class Fbx
         roots.Add(global);
 
         scene.EnsureMaterials();
-        var materialCount = scene.Objects.Sum(
+        var materialCount = exportObjects.Sum(
             o => Math.Max(1, o.MaterialSlots.Count));
         var definitions = new Node("Definitions");
         definitions.Add(new Node("Version", 100));
         definitions.Add(new Node("Count",
-            scene.Objects.Count * 2 + materialCount));
-        AddObjectType(definitions, "Geometry", scene.Objects.Count);
-        AddObjectType(definitions, "Model", scene.Objects.Count);
+            exportObjects.Count * 2 + materialCount));
+        AddObjectType(definitions, "Geometry", exportObjects.Count);
+        AddObjectType(definitions, "Model", exportObjects.Count);
         AddObjectType(definitions, "Material", materialCount);
         roots.Add(definitions);
 
         var objects = new Node("Objects");
         var connections = new Node("Connections");
         long nextId = 100000;
-        foreach (var obj in scene.Objects)
+        foreach (var obj in exportObjects)
         {
             var geometryId = nextId++;
             var modelId = nextId++;
-            objects.Add(BuildGeometry(scene, obj, geometryId));
-            objects.Add(BuildModel(obj, modelId));
+            objects.Add(BuildGeometry(scene, obj, geometryId, options));
+            objects.Add(BuildModel(obj, modelId, options));
             connections.Add(new Node("C", "OO", geometryId, modelId));
             // One Material node per slot, in slot order (the geometry's
             // LayerElementMaterial indices refer to this order).
@@ -139,19 +161,46 @@ public static class Fbx
     }
 
     private static Node BuildGeometry(SceneDocument scene,
-        MeshObject obj, long id)
+        MeshObject obj, long id, FbxExportOptions options)
     {
         var geometry = new Node("Geometry", id, $"Geometry::{obj.Name}", "Mesh");
 
-        // Modifiers are baked into the exported geometry.
-        var evaluated = ModifierEvaluation.Evaluate(obj);
+        // Modifiers are baked into the exported geometry unless the
+        // export option turns that off (base mesh is exported then).
+        var evaluated = options.ApplyModifiers
+            ? ModifierEvaluation.Evaluate(obj)
+            : new EvaluatedMesh
+            {
+                Vertices = new List<Vector3>(obj.Vertices),
+                Faces = obj.Faces.Select(f => (int[])f.Clone()).ToList(),
+                Uvs = new List<Vector2>(obj.Uvs),
+                FaceMaterialSlots = obj.Faces
+                    .Select((_, i) => obj.FaceSlot(i)).ToList(),
+            };
+        if (options.Triangulate)
+        {
+            var triangles = new List<int[]>();
+            var triangleSlots = new List<int>();
+            for (var i = 0; i < evaluated.Faces.Count; i++)
+            {
+                var face = evaluated.Faces[i];
+                for (var t = 1; t + 1 < face.Length; t++)
+                {
+                    triangles.Add(new[] { face[0], face[t], face[t + 1] });
+                    triangleSlots.Add(i < evaluated.FaceMaterialSlots.Count
+                        ? evaluated.FaceMaterialSlots[i] : 0);
+                }
+            }
+            evaluated.Faces = triangles;
+            evaluated.FaceMaterialSlots = triangleSlots;
+        }
         var vertices = new double[evaluated.Vertices.Count * 3];
         for (var i = 0; i < evaluated.Vertices.Count; i++)
         {
             var v = Mirror(evaluated.Vertices[i]);
-            vertices[i * 3] = v.X;
-            vertices[i * 3 + 1] = v.Y;
-            vertices[i * 3 + 2] = v.Z;
+            vertices[i * 3] = v.X * options.Scale;
+            vertices[i * 3 + 1] = v.Y * options.Scale;
+            vertices[i * 3 + 2] = v.Z * options.Scale;
         }
         geometry.Add(new Node("Vertices", vertices));
 
@@ -229,7 +278,8 @@ public static class Fbx
         element.Add(new Node("TypedIndex", 0));
     }
 
-    private static Node BuildModel(MeshObject obj, long id)
+    private static Node BuildModel(MeshObject obj, long id,
+        FbxExportOptions options)
     {
         var model = new Node("Model", id, $"Model::{obj.Name}", "Mesh");
         model.Add(new Node("Version", 232));
@@ -237,7 +287,8 @@ public static class Fbx
         AddProperty(props, "RotationOrder", "enum", "", "", 0);
         var position = Mirror(obj.Position);
         AddProperty(props, "Lcl Translation", "Lcl Translation", "", "A",
-            (double)position.X, position.Y, position.Z);
+            position.X * options.Scale, position.Y * options.Scale,
+            position.Z * options.Scale);
         var rotation = UnityEulerToFbxEuler(obj.RotationDegrees);
         AddProperty(props, "Lcl Rotation", "Lcl Rotation", "", "A",
             rotation.X, rotation.Y, rotation.Z);

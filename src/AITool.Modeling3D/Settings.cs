@@ -11,6 +11,12 @@ public sealed class AppSettings
     /// <summary>How many undo states the history keeps.</summary>
     public int HistoryCapacity { get; set; } = 60;
 
+    // FBX export
+    public double FbxExportScale { get; set; } = 1.0;
+    public bool FbxApplyModifiers { get; set; } = true;
+    public bool FbxIncludeHiddenObjects { get; set; }
+    public bool FbxTriangulate { get; set; }
+
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "AITool.Modeling3D", "settings.json");
@@ -27,6 +33,9 @@ public sealed class AppSettings
                 {
                     loaded.HistoryCapacity =
                         Math.Clamp(loaded.HistoryCapacity, 1, 1000);
+                    if (!(loaded.FbxExportScale > 0) ||
+                        double.IsNaN(loaded.FbxExportScale))
+                        loaded.FbxExportScale = 1.0;
                     return loaded;
                 }
             }
