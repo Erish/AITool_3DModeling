@@ -40,6 +40,198 @@ public static class MeshOps
         return caps;
     }
 
+    private sealed record StripFace(int FaceIndex, (int A, int B) Entry,
+        (int A, int B) Opposite, bool HasNext);
+
+    private static (int A, int B) NormalizeEdge(int a, int b) =>
+        a < b ? (a, b) : (b, a);
+
+    private static bool FaceHasEdge(int[] face, (int A, int B) edge)
+    {
+        for (var i = 0; i < face.Length; i++)
+        {
+            var j = (i + 1) % face.Length;
+            if (NormalizeEdge(face[i], face[j]) == edge) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Walks the quad strip through <paramref name="edge"/> in both
+    /// directions (Maya/Blender edge-loop traversal). Stops at boundaries,
+    /// non-quad faces, or when the loop closes.
+    /// </summary>
+    private static List<StripFace> CollectStrip(MeshObject mesh, (int A, int B) edge)
+    {
+        var strip = new List<StripFace>();
+        var visited = new HashSet<int>();
+        var startFaces = Enumerable.Range(0, mesh.Faces.Count)
+            .Where(i => FaceHasEdge(mesh.Faces[i], edge)).ToList();
+        foreach (var startFace in startFaces)
+        {
+            var currentEdge = edge;
+            var currentFace = startFace;
+            while (true)
+            {
+                var face = mesh.Faces[currentFace];
+                if (face.Length != 4 || !visited.Add(currentFace)) break;
+                // Rotate so the entry edge is v0-v1; opposite is v3-v2.
+                var start = -1;
+                for (var i = 0; i < 4; i++)
+                {
+                    if (NormalizeEdge(face[i], face[(i + 1) % 4]) == currentEdge)
+                    {
+                        start = i;
+                        break;
+                    }
+                }
+                if (start < 0) break;
+                var v2 = face[(start + 2) % 4];
+                var v3 = face[(start + 3) % 4];
+                var opposite = NormalizeEdge(v2, v3);
+                var nextFace = -1;
+                if (opposite != edge)
+                {
+                    for (var i = 0; i < mesh.Faces.Count; i++)
+                    {
+                        if (i != currentFace && FaceHasEdge(mesh.Faces[i], opposite))
+                        {
+                            nextFace = i;
+                            break;
+                        }
+                    }
+                }
+                var hasNext = nextFace >= 0 && mesh.Faces[nextFace].Length == 4 &&
+                              !visited.Contains(nextFace);
+                strip.Add(new StripFace(currentFace, currentEdge, opposite, hasNext));
+                if (!hasNext) break;
+                currentEdge = opposite;
+                currentFace = nextFace;
+            }
+        }
+        return strip;
+    }
+
+    /// <summary>
+    /// Inserts an edge loop through the quad strip containing
+    /// <paramref name="edge"/> (loop cut). <paramref name="fraction"/> is
+    /// the position across each quad from the entry edge (0.5 = middle).
+    /// Returns the new loop edges. Empty when the edge is not in any quad.
+    /// </summary>
+    public static List<(int A, int B)> InsertEdgeLoop(MeshObject mesh,
+        (int A, int B) edge, float fraction = 0.5f) =>
+        SplitStrip(mesh, edge, new[] { Math.Clamp(fraction, 0.01f, 0.99f) },
+            offsetMode: false);
+
+    /// <summary>
+    /// Offsets an edge loop: inserts a new loop on both sides of the loop
+    /// through <paramref name="edge"/>, at <paramref name="amount"/>
+    /// (0..0.5) of each adjacent quad's width. Returns the new loop edges.
+    /// </summary>
+    public static List<(int A, int B)> OffsetEdgeLoop(MeshObject mesh,
+        (int A, int B) edge, float amount = 0.2f)
+    {
+        var t = Math.Clamp(amount, 0.01f, 0.49f);
+        return SplitStrip(mesh, edge, new[] { t, 1f - t }, offsetMode: true);
+    }
+
+    private static List<(int A, int B)> SplitStrip(MeshObject mesh,
+        (int A, int B) edge, float[] fractions, bool offsetMode)
+    {
+        var newEdges = new List<(int A, int B)>();
+        var strip = CollectStrip(mesh, NormalizeEdge(edge.A, edge.B));
+        if (strip.Count == 0) return newEdges;
+        var stripFaces = strip.Select(f => f.FaceIndex).ToHashSet();
+
+        // Points on side edges, shared between the strip face and the
+        // neighboring face across that edge.
+        var pointCache = new Dictionary<(int, int, float), int>();
+        var insertions = new List<(int FaceIndex, int From, int To, int Vertex, float T)>();
+        int PointOnEdge(int from, int to, float t)
+        {
+            var key = from < to ? (from, to, t) : (to, from, 1f - t);
+            if (pointCache.TryGetValue(key, out var existing)) return existing;
+            var index = mesh.Vertices.Count;
+            mesh.Vertices.Add(mesh.Vertices[from] +
+                (mesh.Vertices[to] - mesh.Vertices[from]) * t);
+            if (mesh.Uvs.Count > Math.Max(from, to))
+                mesh.Uvs.Add(mesh.Uvs[from] + (mesh.Uvs[to] - mesh.Uvs[from]) * t);
+            pointCache[key] = index;
+            // Record insertion into neighboring non-strip faces sharing
+            // this edge so they stay manifold (no T-junctions).
+            var normalized = NormalizeEdge(from, to);
+            for (var i = 0; i < mesh.Faces.Count; i++)
+            {
+                if (stripFaces.Contains(i)) continue;
+                if (FaceHasEdge(mesh.Faces[i], normalized))
+                    insertions.Add((i, from, to, index, t));
+            }
+            return index;
+        }
+
+        foreach (var stripFace in strip)
+        {
+            var face = mesh.Faces[stripFace.FaceIndex];
+            var start = -1;
+            for (var i = 0; i < 4; i++)
+            {
+                if (NormalizeEdge(face[i], face[(i + 1) % 4]) == stripFace.Entry)
+                {
+                    start = i;
+                    break;
+                }
+            }
+            var v0 = face[start];
+            var v1 = face[(start + 1) % 4];
+            var v2 = face[(start + 2) % 4];
+            var v3 = face[(start + 3) % 4];
+
+            // In offset mode an end face (no quad beyond its opposite edge)
+            // is only split near its entry edge.
+            var cuts = offsetMode && !stripFace.HasNext &&
+                       stripFace.Opposite != NormalizeEdge(edge.A, edge.B)
+                ? new[] { fractions[0] }
+                : fractions;
+            var left = cuts.Select(t => PointOnEdge(v0, v3, t)).ToList();
+            var right = cuts.Select(t => PointOnEdge(v1, v2, t)).ToList();
+            for (var i = 0; i < cuts.Length; i++)
+                newEdges.Add(NormalizeEdge(left[i], right[i]));
+
+            var pieces = new List<int[]>
+            {
+                new[] { v0, v1, right[0], left[0] },
+            };
+            for (var i = 1; i < cuts.Length; i++)
+                pieces.Add(new[] { left[i - 1], right[i - 1], right[i], left[i] });
+            pieces.Add(new[] { left[^1], right[^1], v2, v3 });
+            mesh.Faces[stripFace.FaceIndex] = pieces[0];
+            for (var i = 1; i < pieces.Count; i++) mesh.Faces.Add(pieces[i]);
+        }
+
+        // Insert side-edge points into neighboring faces, ordered along
+        // each edge as that face traverses it.
+        foreach (var group in insertions.GroupBy(x => x.FaceIndex))
+        {
+            var face = mesh.Faces[group.Key].ToList();
+            foreach (var edgeGroup in group.GroupBy(x => NormalizeEdge(x.From, x.To)))
+            {
+                var items = edgeGroup.ToList();
+                for (var i = 0; i < face.Count; i++)
+                {
+                    var j = (i + 1) % face.Count;
+                    if (NormalizeEdge(face[i], face[j]) != edgeGroup.Key) continue;
+                    var ordered = items
+                        .OrderBy(x => face[i] == x.From ? x.T : 1f - x.T)
+                        .Select(x => x.Vertex).ToList();
+                    face.InsertRange(i + 1, ordered);
+                    break;
+                }
+            }
+            mesh.Faces[group.Key] = face.ToArray();
+        }
+        return newEdges;
+    }
+
     /// <summary>
     /// Insets the given faces toward their centers.
     /// <paramref name="amount"/> is 0..0.95 (fraction toward the center).

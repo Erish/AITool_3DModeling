@@ -56,6 +56,8 @@ public sealed partial class MainWindow
 
         var mesh = new MenuBarItem { Title = "メッシュ" };
         mesh.Items.Add(MenuItem("押し出し (選択フェース)", StartExtrude));
+        mesh.Items.Add(MenuItem("エッジループ (選択エッジ)", EdgeLoopActive));
+        mesh.Items.Add(MenuItem("エッジオフセット (選択エッジ)", () => _ = EdgeOffsetAsync()));
         mesh.Items.Add(MenuItem("インセット (選択フェース)", () => _ = InsetAsync()));
         mesh.Items.Add(MenuItem("細分化", SubdivideActive));
         mesh.Items.Add(new MenuFlyoutSeparator());
@@ -328,6 +330,60 @@ public sealed partial class MainWindow
             _selectedFaces.Clear();
             foreach (var face in inner) _selectedFaces.Add(face);
         });
+    }
+
+    private bool EnsureEdgeSelection()
+    {
+        if (ActiveLocked()) return false;
+        if (ActiveObject == null)
+        {
+            _ = ShowMessageAsync("オブジェクトが選択されていません。");
+            return false;
+        }
+        if (_mode != ComponentMode.Edge || _selectedEdges.Count == 0)
+        {
+            SetComponentMode(ComponentMode.Edge);
+            _ = ShowMessageAsync(
+                "エッジモードに切り替えました。ループを通すエッジを選択してください。");
+            return false;
+        }
+        return true;
+    }
+
+    private void EdgeLoopActive()
+    {
+        if (!EnsureEdgeSelection()) return;
+        if (ActiveObject is not { } obj) return;
+        var edge = _selectedEdges.First();
+        var created = new List<(int A, int B)>();
+        Execute(() =>
+        {
+            created = MeshOps.InsertEdgeLoop(obj, edge);
+            _selectedEdges.Clear();
+            foreach (var e in created) _selectedEdges.Add(e);
+        });
+        UpdateStatus(created.Count > 0
+            ? $"エッジループを挿入しました（{created.Count}エッジ）。"
+            : "四角形フェースのストリップが見つかりませんでした。");
+    }
+
+    private async Task EdgeOffsetAsync()
+    {
+        if (!EnsureEdgeSelection()) return;
+        var amount = await ShowNumberDialogAsync("エッジオフセット",
+            "オフセット量 (0〜0.49)", 0.2, 0.01, 0.49);
+        if (amount is not { } value || ActiveObject is not { } obj) return;
+        var edge = _selectedEdges.First();
+        var created = new List<(int A, int B)>();
+        Execute(() =>
+        {
+            created = MeshOps.OffsetEdgeLoop(obj, edge, (float)value);
+            _selectedEdges.Clear();
+            foreach (var e in created) _selectedEdges.Add(e);
+        });
+        UpdateStatus(created.Count > 0
+            ? $"エッジオフセットを作成しました（{created.Count}エッジ）。"
+            : "四角形フェースのストリップが見つかりませんでした。");
     }
 
     private bool EnsureFaceSelection()

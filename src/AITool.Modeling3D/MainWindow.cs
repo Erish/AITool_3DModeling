@@ -602,6 +602,8 @@ public sealed partial class MainWindow : Window
     {
         ("押し出し", (Action)StartExtrude),
         ("インセット", (Action)(() => _ = InsetAsync())),
+        ("エッジループ", (Action)EdgeLoopActive),
+        ("エッジオフセット", (Action)(() => _ = EdgeOffsetAsync())),
         ("細分化", (Action)SubdivideActive),
         ("法線反転", (Action)FlipActive),
         ("三角化", (Action)TriangulateActive),
