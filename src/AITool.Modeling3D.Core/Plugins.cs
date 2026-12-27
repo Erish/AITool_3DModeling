@@ -579,6 +579,25 @@ public sealed class PluginObject
     }
 
     /// <summary>Adds a mirror modifier. axis: "X" / "Y" / "Z".</summary>
+    public PluginObject? parent
+    {
+        get
+        {
+            if (_scene == null || Inner.ParentId == null) return null;
+            var found = _scene().Objects
+                .FirstOrDefault(o => o.Id == Inner.ParentId);
+            return found == null ? null : new PluginObject(found, _scene);
+        }
+    }
+
+    public void reparent(PluginObject? parent) =>
+        Inner.ParentId = parent?.Inner.Id;
+
+    public List<PluginObject> children() => _scene == null
+        ? new List<PluginObject>()
+        : _scene().Objects.Where(o => o.ParentId == Inner.Id)
+            .Select(o => new PluginObject(o, _scene)).ToList();
+
     public void add_mirror(string axis = "X")
     {
         var parsed = Enum.TryParse<Axis>(axis, ignoreCase: true, out var value)

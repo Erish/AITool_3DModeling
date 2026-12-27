@@ -30,6 +30,8 @@ public static class ProjectFile
 
     private sealed class ObjectDto
     {
+        public string Id { get; set; } = "";
+        public string? ParentId { get; set; }
         public string Name { get; set; } = "Mesh";
         public float[] Position { get; set; } = { 0, 0, 0 };
         public float[] RotationDegrees { get; set; } = { 0, 0, 0 };
@@ -90,6 +92,8 @@ public static class ProjectFile
                 Visible = o.Visible,
                 SmoothShading = o.SmoothShading,
                 Locked = o.Locked,
+                Id = o.Id.ToString(),
+                ParentId = o.ParentId?.ToString(),
                 Modifiers = o.Modifiers.Select(ToDto).ToList(),
                 MaterialSlots = o.MaterialSlots
                     .Select(id => id.ToString()).ToList(),
@@ -119,6 +123,10 @@ public static class ProjectFile
         {
             scene.Objects.Add(new MeshObject
             {
+                Id = Guid.TryParse(o.Id, out var objectId)
+                    ? objectId : Guid.NewGuid(),
+                ParentId = Guid.TryParse(o.ParentId, out var parentId)
+                    ? parentId : null,
                 Name = o.Name,
                 Position = ToVector3(o.Position, Vector3.Zero),
                 RotationDegrees = ToVector3(o.RotationDegrees, Vector3.Zero),

@@ -118,6 +118,9 @@ public sealed partial class MainWindow : Window
 
     private ListView _outliner = null!;
     private string? _outlinerStructureSignature;
+    private string _outlinerFilter = "";
+    private int _outlinerVisibleRows;
+    private readonly HashSet<string> _outlinerCollapsed = new();
     private string? _historySignature;
     private TextBlock _statusText = null!;
     private TextBlock _statsText = null!;
@@ -1048,9 +1051,30 @@ public sealed partial class MainWindow : Window
             FontSize = 12,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
+        var searchBox = new TextBox
+        {
+            PlaceholderText = "検索",
+            FontSize = 12,
+        };
+        searchBox.TextChanged += (_, _) =>
+        {
+            _outlinerFilter = searchBox.Text.Trim();
+            _outlinerStructureSignature = null;
+            RefreshOutliner();
+        };
+        var outlinerPage = new Grid { RowSpacing = 6 };
+        outlinerPage.RowDefinitions.Add(new RowDefinition
+            { Height = GridLength.Auto });
+        outlinerPage.RowDefinitions.Add(new RowDefinition
+            { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(searchBox, 0);
+        Grid.SetRow(_outliner, 1);
+        outlinerPage.Children.Add(searchBox);
+        outlinerPage.Children.Add(_outliner);
+
         void ShowPage(int page)
         {
-            _outliner.Visibility = page == 0
+            outlinerPage.Visibility = page == 0
                 ? Visibility.Visible : Visibility.Collapsed;
             historyPage.Visibility = page == 1
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -1081,10 +1105,10 @@ public sealed partial class MainWindow : Window
         panel.RowDefinitions.Add(new RowDefinition
             { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(tabBar, 0);
-        Grid.SetRow(_outliner, 1);
+        Grid.SetRow(outlinerPage, 1);
         Grid.SetRow(historyPage, 1);
         panel.Children.Add(tabBar);
-        panel.Children.Add(_outliner);
+        panel.Children.Add(outlinerPage);
         panel.Children.Add(historyPage);
         return panel;
     }
@@ -1458,18 +1482,22 @@ public sealed partial class MainWindow : Window
 
     private void RefreshOutliner()
     {
-        // Rebuild rows only when the object structure changes (add /
-        // remove / rename / counts / visible / locked). A plain
-        // viewport click changes selection only, so sync that in
-        // place instead of regenerating the whole outliner.
-        var signature = string.Join(";", _scene.Objects.Select(o =>
-            $"{o.Id}|{o.Name}|{o.Vertices.Count}|{o.Faces.Count}|" +
-            $"{o.Visible}|{o.Locked}"));
+        // Hierarchy display: objects with a parent nest under it;
+        // root objects sharing a name prefix (Lobby_*, Terminal_*)
+        // group under a folder row. The search box filters by name
+        // (matching objects and their ancestors/groups stay visible).
+        // Rows rebuild only when structure/filter/collapse changes;
+        // a plain viewport click syncs selection in place.
+        var signature = _outlinerFilter + "#" +
+            string.Join(",", _outlinerCollapsed.OrderBy(k => k)) + "#" +
+            string.Join(";", _scene.Objects.Select(o =>
+                $"{o.Id}|{o.ParentId}|{o.Name}|{o.Vertices.Count}|" +
+                $"{o.Faces.Count}|{o.Visible}|{o.Locked}"));
         _refreshingPanel = true;
         try
         {
             if (signature == _outlinerStructureSignature &&
-                _outliner.Items.Count == _scene.Objects.Count)
+                _outliner.Items.Count == _outlinerVisibleRows)
             {
                 foreach (var item in _outliner.Items.OfType<ListViewItem>())
                 {
@@ -1485,58 +1513,175 @@ public sealed partial class MainWindow : Window
             }
             _outlinerStructureSignature = signature;
             _outliner.Items.Clear();
-            foreach (var obj in _scene.Objects)
+
+            var byId = _scene.Objects.ToDictionary(o => o.Id);
+            var children = _scene.Objects
+                .Where(o => o.ParentId is { } pid && byId.ContainsKey(pid) &&
+                            pid != o.Id)
+                .GroupBy(o => o.ParentId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+            bool HasParent(MeshObject o) =>
+                o.ParentId is { } pid && byId.ContainsKey(pid) && pid != o.Id;
+            var roots = _scene.Objects.Where(o => !HasParent(o)).ToList();
+            string Prefix(MeshObject o)
+            {
+                var i = o.Name.IndexOf('_');
+                return i > 0 ? o.Name[..i] : "";
+            }
+            var prefixCounts = roots
+                .Where(o => !children.ContainsKey(o.Id))
+                .GroupBy(Prefix)
+                .Where(g => g.Key.Length > 0 && g.Count() >= 2)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            var query = _outlinerFilter;
+            bool Matches(string name) => query.Length == 0 ||
+                name.Contains(query, StringComparison.OrdinalIgnoreCase);
+            bool SubtreeMatches(MeshObject o) => Matches(o.Name) ||
+                (children.TryGetValue(o.Id, out var kids) &&
+                 kids.Any(SubtreeMatches));
+
+            void AddRow(object tag, string text, int depth, bool bold,
+                double opacity, string? collapseKey, bool hasChildren,
+                MeshObject? obj)
             {
                 var row = new Grid { ColumnSpacing = 2 };
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                    { Width = new GridLength(20) });
                 row.ColumnDefinitions.Add(new ColumnDefinition
                     { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition
                     { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition
                     { Width = GridLength.Auto });
+                if (hasChildren && collapseKey != null)
+                {
+                    var collapsed = query.Length == 0 &&
+                        _outlinerCollapsed.Contains(collapseKey);
+                    var toggle = new Button
+                    {
+                        Content = collapsed ? "▶" : "▼",
+                        FontSize = 10,
+                        Width = 20,
+                        Height = 24,
+                        MinWidth = 0,
+                        Padding = new Thickness(0),
+                        Background = new SolidColorBrush(Colors.Transparent),
+                        BorderThickness = new Thickness(0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    var key = collapseKey;
+                    toggle.Click += (_, _) =>
+                    {
+                        if (!_outlinerCollapsed.Remove(key))
+                            _outlinerCollapsed.Add(key);
+                        _outlinerStructureSignature = null;
+                        RefreshOutliner();
+                    };
+                    Grid.SetColumn(toggle, 0);
+                    row.Children.Add(toggle);
+                }
                 var name = new TextBlock
                 {
-                    Text = $"{obj.Name}  ({obj.Vertices.Count}頂点 / {obj.Faces.Count}面)",
+                    Text = text,
                     FontSize = 12,
+                    FontWeight = bold
+                        ? Microsoft.UI.Text.FontWeights.SemiBold
+                        : Microsoft.UI.Text.FontWeights.Normal,
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    Opacity = obj.Visible ? 1.0 : 0.45,
+                    Opacity = opacity,
+                    Margin = new Thickness(depth * 14, 0, 0, 0),
                 };
-                Grid.SetColumn(name, 0);
+                Grid.SetColumn(name, 1);
                 row.Children.Add(name);
-                var captured = obj;
-                var lockButton = OutlinerIconButton(
-                    obj.Locked ? "\uE72E" : "\uE785",
-                    obj.Locked ? "編集ロック解除" : "編集ロック",
-                    obj.Locked ? 1.0 : 0.45,
-                    obj.Locked ? Colors.Orange : Colors.White,
-                    () => Execute(() =>
-                    {
-                        captured.Locked = !captured.Locked;
-                        if (captured.Locked) ClearComponentSelection();
-                    }));
-                Grid.SetColumn(lockButton, 1);
-                row.Children.Add(lockButton);
-                var eyeButton = OutlinerIconButton(
-                    obj.Visible ? "\uE890" : "\uE891",
-                    obj.Visible ? "非表示" : "表示",
-                    obj.Visible ? 1.0 : 0.45,
-                    Colors.White,
-                    () => Execute(() => captured.Visible = !captured.Visible));
-                Grid.SetColumn(eyeButton, 2);
-                row.Children.Add(eyeButton);
-
+                if (obj != null)
+                {
+                    var captured = obj;
+                    var lockButton = OutlinerIconButton(
+                        obj.Locked ? "\uE72E" : "\uE785",
+                        obj.Locked ? "編集ロック解除" : "編集ロック",
+                        obj.Locked ? 1.0 : 0.45,
+                        obj.Locked ? Colors.Orange : Colors.White,
+                        () => Execute(() =>
+                        {
+                            captured.Locked = !captured.Locked;
+                            if (captured.Locked) ClearComponentSelection();
+                        }));
+                    Grid.SetColumn(lockButton, 2);
+                    row.Children.Add(lockButton);
+                    var eyeButton = OutlinerIconButton(
+                        obj.Visible ? "\uE890" : "\uE891",
+                        obj.Visible ? "非表示" : "表示",
+                        obj.Visible ? 1.0 : 0.45,
+                        Colors.White,
+                        () => Execute(() =>
+                            captured.Visible = !captured.Visible));
+                    Grid.SetColumn(eyeButton, 3);
+                    row.Children.Add(eyeButton);
+                }
                 var item = new ListViewItem
                 {
                     Content = row,
-                    Tag = obj.Id,
+                    Tag = tag,
                     FontSize = 12,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment =
+                        HorizontalAlignment.Stretch,
                 };
                 _outliner.Items.Add(item);
-                if (_selectedObjects.Contains(obj.Id))
+                if (tag is Guid id && _selectedObjects.Contains(id))
                     _outliner.SelectedItems.Add(item);
             }
+
+            void AddObject(MeshObject obj, int depth, bool ancestorMatches)
+            {
+                var kids = children.TryGetValue(obj.Id, out var list)
+                    ? list : new List<MeshObject>();
+                if (!ancestorMatches && !SubtreeMatches(obj)) return;
+                AddRow(obj.Id,
+                    $"{obj.Name}  ({obj.Vertices.Count}頂点 / {obj.Faces.Count}面)",
+                    depth, false, obj.Visible ? 1.0 : 0.45,
+                    "o:" + obj.Id, kids.Count > 0, obj);
+                var collapsed = query.Length == 0 &&
+                    _outlinerCollapsed.Contains("o:" + obj.Id);
+                if (collapsed) return;
+                foreach (var kid in kids)
+                    AddObject(kid, depth + 1,
+                        ancestorMatches || Matches(obj.Name));
+            }
+
+            var grouped = new HashSet<string>();
+            foreach (var root in roots)
+            {
+                var prefix = Prefix(root);
+                if (!children.ContainsKey(root.Id) &&
+                    prefixCounts.ContainsKey(prefix))
+                {
+                    if (!grouped.Add(prefix)) continue;
+                    var members = roots
+                        .Where(o => Prefix(o) == prefix &&
+                                    !children.ContainsKey(o.Id))
+                        .ToList();
+                    var groupMatches = Matches(prefix);
+                    var visibleMembers = members
+                        .Where(o => groupMatches || Matches(o.Name))
+                        .ToList();
+                    if (visibleMembers.Count == 0) continue;
+                    AddRow("group:" + prefix,
+                        $"{prefix}  ({members.Count}オブジェクト)",
+                        0, true, 1.0, "g:" + prefix, true, null);
+                    var collapsed = query.Length == 0 &&
+                        _outlinerCollapsed.Contains("g:" + prefix);
+                    if (collapsed) continue;
+                    foreach (var member in visibleMembers)
+                        AddObject(member, 1, groupMatches);
+                }
+                else
+                {
+                    AddObject(root, 0, false);
+                }
+            }
+            _outlinerVisibleRows = _outliner.Items.Count;
         }
         finally
         {
@@ -1594,6 +1739,14 @@ public sealed partial class MainWindow : Window
         foreach (var item in _outliner.SelectedItems.OfType<ListViewItem>())
         {
             if (item.Tag is Guid id) _selectedObjects.Add(id);
+            else if (item.Tag is string tag &&
+                     tag.StartsWith("group:"))
+            {
+                var prefix = tag["group:".Length..] + "_";
+                foreach (var obj in _scene.Objects)
+                    if (obj.Name.StartsWith(prefix))
+                        _selectedObjects.Add(obj.Id);
+            }
         }
         _activeObjectId = _outliner.SelectedItem is ListViewItem { Tag: Guid active }
             ? active

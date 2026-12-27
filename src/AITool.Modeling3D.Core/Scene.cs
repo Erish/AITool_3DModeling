@@ -41,6 +41,9 @@ public sealed class MeshObject
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Mesh";
 
+    /// <summary>Parent object id for hierarchy display (null = root).</summary>
+    public Guid? ParentId { get; set; }
+
     /// <summary>Position in meters (Unity axes).</summary>
     public Vector3 Position { get; set; } = Vector3.Zero;
 
@@ -98,6 +101,7 @@ public sealed class MeshObject
     {
         Id = Id,
         Name = Name,
+        ParentId = ParentId,
         Position = Position,
         RotationDegrees = RotationDegrees,
         Scale = Scale,
