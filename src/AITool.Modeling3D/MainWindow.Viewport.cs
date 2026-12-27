@@ -747,6 +747,27 @@ public sealed partial class MainWindow
                     bevelObject.TransformPoint(b), previewColor);
             }
         }
+        if (_insetMode && _insetFaces.Count > 0 &&
+            ActiveObject is { } insetObject)
+        {
+            var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
+            foreach (var faceIndex in _insetFaces)
+            {
+                if (faceIndex < 0 ||
+                    faceIndex >= insetObject.Faces.Count)
+                    continue;
+                var points = MeshOps.InsetFacePoints(insetObject,
+                    faceIndex, _insetThickness, _insetDepth);
+                for (var i = 0; i < points.Count; i++)
+                {
+                    AddOverlayLine(overlayLines, cam,
+                        insetObject.TransformPoint(points[i]),
+                        insetObject.TransformPoint(
+                            points[(i + 1) % points.Count]),
+                        previewColor);
+                }
+            }
+        }
         if (_knifeMode && ActiveObject is { } knifeObject)
         {
             var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
@@ -1445,6 +1466,20 @@ public sealed partial class MainWindow
             e.Handled = true;
             return;
         }
+        if (_insetMode && !alt && properties.IsRightButtonPressed)
+        {
+            CancelInset();
+            _dragKind = DragKind.None;
+            e.Handled = true;
+            return;
+        }
+        if (_insetMode && !alt && properties.IsLeftButtonPressed)
+        {
+            _dragKind = DragKind.None;
+            ConfirmInset();
+            e.Handled = true;
+            return;
+        }
         if (_ringMenuOpen && _ringMenuPinned && properties.IsLeftButtonPressed)
         {
             // Click selection while the ring menu stays open.
@@ -1557,6 +1592,25 @@ public sealed partial class MainWindow
         if (_dragKind == DragKind.None)
         {
             UpdatePaneBorders();
+            if (_insetMode)
+            {
+                var pane3 = _panes[view];
+                var point3 = e.GetCurrentPoint(pane3.Overlay).Position;
+                var delta = (float)((point3.X - _insetStartPoint.X) -
+                                    (point3.Y - _insetStartPoint.Y)) /
+                            250f;
+                if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
+                    _insetDepth = Math.Clamp(delta, -2f, 2f);
+                else
+                    _insetThickness = Math.Clamp(0.05f + delta,
+                        0.001f, 2f);
+                UpdateStatus($"面を差し込む: 厚み " +
+                    $"{_insetThickness:0.###}m、深さ " +
+                    $"{_insetDepth:0.###}m、" +
+                    $"{(_insetIndividual ? "個別" : "領域")}" +
+                    "（クリックで確定、Escでキャンセル）");
+                RenderViewport();
+            }
             if (_knifeMode)
             {
                 var pane2 = _panes[view];
@@ -2551,6 +2605,18 @@ public sealed partial class MainWindow
             case VirtualKey.J:
                 ConnectVerticesActive();
                 break;
+            case VirtualKey.I:
+                InsetActive();
+                e.Handled = true;
+                break;
+            case VirtualKey.B when _insetMode:
+                _insetIndividual = !_insetIndividual;
+                UpdateStatus($"面を差し込む: " +
+                    $"{(_insetIndividual ? "個別" : "領域")}" +
+                    "（クリックで確定、Escでキャンセル）");
+                RenderViewport();
+                e.Handled = true;
+                break;
             case VirtualKey.G:
                 MakeFaceActive();
                 e.Handled = true;
@@ -2631,6 +2697,10 @@ public sealed partial class MainWindow
                 else if (_bevelMode)
                 {
                     CancelBevel();
+                }
+                else if (_insetMode)
+                {
+                    CancelInset();
                 }
                 else if (_knifeMode)
                 {

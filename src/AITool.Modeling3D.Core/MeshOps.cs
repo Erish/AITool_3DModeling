@@ -2088,6 +2088,199 @@ public static class MeshOps
     }
 
     /// <summary>
+    /// Inner polygon points for insetting one face by a thickness
+    /// (edge offset in the face plane) plus a depth along the face
+    /// normal, Blender style. Thickness is clamped so the inner
+    /// polygon does not invert.
+    /// </summary>
+    public static List<Vector3> InsetFacePoints(MeshObject mesh,
+        int faceIndex, float thickness, float depth)
+    {
+        var face = mesh.Faces[faceIndex];
+        var center = mesh.FaceCenterLocal(faceIndex);
+        var normal = Vector3.Zero;
+        for (var i = 0; i < face.Length; i++)
+        {
+            var p = mesh.Vertices[face[i]];
+            var q = mesh.Vertices[face[(i + 1) % face.Length]];
+            normal += Vector3.Cross(p, q);
+        }
+        normal = normal.LengthSquared() < 1e-12f
+            ? Vector3.UnitY : Vector3.Normalize(normal);
+        // Clamp thickness to 45% of the smallest center-to-edge
+        // distance so offset lines do not cross the center.
+        var maxThickness = float.MaxValue;
+        for (var i = 0; i < face.Length; i++)
+        {
+            var a = mesh.Vertices[face[i]];
+            var b = mesh.Vertices[face[(i + 1) % face.Length]];
+            var edge = b - a;
+            var distance = edge.LengthSquared() < 1e-12f
+                ? 0
+                : Vector3.Cross(edge, center - a).Length() /
+                  edge.Length();
+            maxThickness = MathF.Min(maxThickness, distance);
+        }
+        thickness = Math.Clamp(thickness, 0,
+            MathF.Max(0, maxThickness * 0.9f));
+        // Offset each edge inward; inner vertex = intersection of
+        // the two adjacent offset lines in the face plane.
+        var points = new List<Vector3>();
+        for (var i = 0; i < face.Length; i++)
+        {
+            var prev = mesh.Vertices[face[(i - 1 + face.Length) %
+                                          face.Length]];
+            var current = mesh.Vertices[face[i]];
+            var next = mesh.Vertices[face[(i + 1) % face.Length]];
+            Vector3 Inward(Vector3 from, Vector3 to)
+            {
+                var direction = to - from;
+                if (direction.LengthSquared() < 1e-12f)
+                    return Vector3.Zero;
+                direction = Vector3.Normalize(direction);
+                // Inward is to the left of the edge direction for
+                // outward-wound faces: cross(normal, direction)
+                // points... verify against the center.
+                var inward = Vector3.Cross(normal, direction);
+                var midpoint = (from + to) / 2f;
+                if (Vector3.Dot(inward, center - midpoint) < 0)
+                    inward = -inward;
+                return Vector3.Normalize(inward);
+            }
+            var inwardPrev = Inward(prev, current);
+            var inwardNext = Inward(current, next);
+            var bisector = inwardPrev + inwardNext;
+            Vector3 point;
+            if (bisector.LengthSquared() < 1e-12f)
+            {
+                point = current + inwardNext * thickness;
+            }
+            else
+            {
+                bisector = Vector3.Normalize(bisector);
+                var cosHalf = MathF.Max(0.2f,
+                    Vector3.Dot(bisector, inwardNext));
+                point = current + bisector * (thickness / cosHalf);
+            }
+            points.Add(point + normal * depth);
+        }
+        return points;
+    }
+
+    /// <summary>
+    /// Blender-style inset faces. Individual: each selected face
+    /// gets its own inner face. Region (individual=false): the
+    /// selected faces inset as one region, rim faces around the
+    /// region boundary. Returns the inner face indices.
+    /// </summary>
+    public static List<int> InsetFacesBlender(MeshObject mesh,
+        IReadOnlyCollection<int> faceIndices, float thickness,
+        float depth, bool individual)
+    {
+        var selected = faceIndices
+            .Where(i => i >= 0 && i < mesh.Faces.Count)
+            .Distinct().ToList();
+        var inner = new List<int>();
+        if (selected.Count == 0 || thickness <= 0 && depth == 0)
+            return inner;
+        if (individual || selected.Count == 1)
+        {
+            foreach (var faceIndex in selected
+                         .OrderByDescending(i => i))
+            {
+                var face = mesh.Faces[faceIndex];
+                var points = InsetFacePoints(mesh, faceIndex,
+                    thickness, depth);
+                var newVerts = new int[face.Length];
+                for (var i = 0; i < face.Length; i++)
+                {
+                    newVerts[i] = mesh.Vertices.Count;
+                    mesh.Vertices.Add(points[i]);
+                    if (mesh.Uvs.Count > face[i])
+                        mesh.Uvs.Add(mesh.Uvs[face[i]]);
+                }
+                for (var i = 0; i < face.Length; i++)
+                {
+                    var j = (i + 1) % face.Length;
+                    mesh.Faces.Add(new[]
+                        { face[i], face[j], newVerts[j], newVerts[i] });
+                }
+                mesh.Faces[faceIndex] = newVerts;
+                inner.Add(faceIndex);
+            }
+            return inner;
+        }
+
+        // Region inset: boundary edges belong to exactly one
+        // selected face. Offset boundary vertices inward using
+        // each selected face's inset points, averaged.
+        var selectedSet = selected.ToHashSet();
+        var edgeUse = new Dictionary<(int, int), int>();
+        foreach (var faceIndex in selected)
+        {
+            var face = mesh.Faces[faceIndex];
+            for (var i = 0; i < face.Length; i++)
+            {
+                var edge = NormalizeEdge(face[i],
+                    face[(i + 1) % face.Length]);
+                edgeUse[edge] = edgeUse.GetValueOrDefault(edge) + 1;
+            }
+        }
+        bool IsBoundary(int a, int b) =>
+            edgeUse.GetValueOrDefault(NormalizeEdge(a, b)) == 1;
+        var offsetSum = new Dictionary<int, (Vector3 Sum, int Count)>();
+        foreach (var faceIndex in selected)
+        {
+            var face = mesh.Faces[faceIndex];
+            var points = InsetFacePoints(mesh, faceIndex,
+                thickness, depth);
+            for (var i = 0; i < face.Length; i++)
+            {
+                var prev = face[(i - 1 + face.Length) % face.Length];
+                var next = face[(i + 1) % face.Length];
+                if (!IsBoundary(prev, face[i]) &&
+                    !IsBoundary(face[i], next))
+                    continue;
+                offsetSum.TryGetValue(face[i], out var entry);
+                offsetSum[face[i]] =
+                    (entry.Sum + points[i], entry.Count + 1);
+            }
+        }
+        var offsetVertex = new Dictionary<int, int>();
+        foreach (var (vertex, entry) in offsetSum)
+        {
+            offsetVertex[vertex] = mesh.Vertices.Count;
+            mesh.Vertices.Add(entry.Sum / entry.Count);
+            if (mesh.Uvs.Count > vertex) mesh.Uvs.Add(mesh.Uvs[vertex]);
+        }
+        var rimFaces = new List<int[]>();
+        foreach (var faceIndex in selected)
+        {
+            var face = mesh.Faces[faceIndex];
+            for (var i = 0; i < face.Length; i++)
+            {
+                var j = (i + 1) % face.Length;
+                if (!IsBoundary(face[i], face[j])) continue;
+                rimFaces.Add(new[]
+                {
+                    face[i], face[j],
+                    offsetVertex[face[j]], offsetVertex[face[i]],
+                });
+            }
+        }
+        foreach (var faceIndex in selected)
+        {
+            var face = mesh.Faces[faceIndex];
+            mesh.Faces[faceIndex] = face
+                .Select(v => offsetVertex.GetValueOrDefault(v, v))
+                .ToArray();
+            inner.Add(faceIndex);
+        }
+        mesh.Faces.AddRange(rimFaces);
+        return inner;
+    }
+
+    /// <summary>
     /// Subdivides every face once (edge midpoints + face center).
     /// Quads become 4 quads, triangles become 3 quads.
     /// </summary>

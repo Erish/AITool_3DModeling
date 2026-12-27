@@ -58,7 +58,7 @@ public sealed partial class MainWindow
         mesh.Items.Add(MenuItem("押し出し (選択フェース)", StartExtrude));
         mesh.Items.Add(MenuItem("エッジループ (選択エッジ)", EdgeLoopActive));
         mesh.Items.Add(MenuItem("エッジオフセット (選択エッジ)", EdgeOffsetActive));
-        mesh.Items.Add(MenuItem("インセット (選択フェース)", () => _ = InsetAsync()));
+        mesh.Items.Add(MenuItem("面を差し込む (I)", InsetActive));
         mesh.Items.Add(new MenuFlyoutSeparator());
         mesh.Items.Add(MenuItem("スムーズシェーディング", () => SetSmooth(true)));
         mesh.Items.Add(MenuItem("フラットシェーディング", () => SetSmooth(false)));
@@ -321,18 +321,58 @@ public sealed partial class MainWindow
         UpdateStatus("押し出しをキャンセルしました。");
     }
 
-    private async Task InsetAsync()
+    /// <summary>
+    /// Blender-style inset faces: I / menu enters the mode, mouse
+    /// movement adjusts thickness, Ctrl+mouse movement adjusts
+    /// depth, B toggles individual/region, click confirms,
+    /// Esc/right-click cancels.
+    /// </summary>
+    private void InsetActive()
     {
         if (!EnsureFaceSelection()) return;
-        var amount = await ShowNumberDialogAsync("インセット", "量 (0〜0.95)",
-            0.25, 0.01, 0.95);
-        if (amount is not { } value || ActiveObject is not { } obj) return;
+        _insetMode = true;
+        _insetFaces.Clear();
+        _insetFaces.AddRange(_selectedFaces);
+        _insetDepth = 0;
+        _insetStartPoint = _dragLast;
+        RenderViewport();
+        UpdateStatus($"面を差し込む: マウス移動で厚み調整" +
+            $"（現在 {_insetThickness:0.###}m）、Ctrl+移動で深さ、" +
+            "Bで個別/領域切替、クリックで確定、Escでキャンセル。");
+    }
+
+    private void ConfirmInset()
+    {
+        _insetMode = false;
+        if (ActiveObject is not { } obj || _insetFaces.Count == 0)
+        {
+            _insetFaces.Clear();
+            RefreshAll();
+            return;
+        }
+        var faces = _insetFaces.ToList();
+        _insetFaces.Clear();
+        var thickness = _insetThickness;
+        var depth = _insetDepth;
+        var individual = _insetIndividual;
         Execute(() =>
         {
-            var inner = MeshOps.InsetFaces(obj, _selectedFaces, (float)value);
+            var inner = MeshOps.InsetFacesBlender(obj, faces,
+                thickness, depth, individual);
             _selectedFaces.Clear();
             foreach (var face in inner) _selectedFaces.Add(face);
-        });
+        }, "@:面を差し込む");
+        UpdateStatus($"面を差し込みました（厚み {thickness:0.###}m、" +
+            $"深さ {depth:0.###}m、" +
+            $"{(individual ? "個別" : "領域")}）。");
+    }
+
+    private void CancelInset()
+    {
+        _insetMode = false;
+        _insetFaces.Clear();
+        RefreshAll();
+        UpdateStatus("面の差し込みをキャンセルしました。");
     }
 
     private bool EnsureEdgeSelection()

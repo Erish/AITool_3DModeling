@@ -79,6 +79,12 @@ public sealed partial class MainWindow : Window
     private readonly List<(int A, int B)> _edgeOffsetEdges = new();
     private float _edgeOffsetAmount = 0.2f;
     private bool _bevelMode;
+    private bool _insetMode;
+    private readonly List<int> _insetFaces = new();
+    private float _insetThickness = 0.05f;
+    private float _insetDepth;
+    private bool _insetIndividual;
+    private Point _insetStartPoint;
     private bool _knifeMode;
     private readonly List<Vector3> _knifePoints = new();
     private Vector3? _knifeHover;
@@ -1076,7 +1082,7 @@ public sealed partial class MainWindow : Window
     private (string Label, Action Action, string Icon)[] MeshEditOperations() => new[]
     {
         ("押し出し", (Action)StartExtrude, Icons.Extrude),
-        ("インセット", (Action)(() => _ = InsetAsync()), Icons.Inset),
+        ("インセット I", (Action)InsetActive, Icons.Inset),
         ("エッジループ", (Action)EdgeLoopActive, Icons.EdgeLoop),
         ("エッジオフセット", (Action)EdgeOffsetActive, Icons.EdgeOffset),
         ("ベベル", (Action)BevelActive, Icons.Bevel),
