@@ -144,7 +144,7 @@ public sealed partial class MainWindow : Window
         _root.RowDefinitions.Add(new RowDefinition
             { Height = new GridLength(1, GridUnitType.Star) });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
         _root.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
@@ -160,15 +160,19 @@ public sealed partial class MainWindow : Window
         Grid.SetColumnSpan(optionsBar, 3);
         _root.Children.Add(optionsBar);
 
-        var toolbar = BuildToolbar();
-        Grid.SetRow(toolbar, 2);
-        Grid.SetColumn(toolbar, 0);
-        _root.Children.Add(toolbar);
+        var outlinerPanel = BuildOutlinerPanel();
+        Grid.SetRow(outlinerPanel, 2);
+        Grid.SetColumn(outlinerPanel, 0);
+        _root.Children.Add(outlinerPanel);
 
         _viewportGrid = BuildViewportGrid();
-        Grid.SetRow(_viewportGrid, 2);
-        Grid.SetColumn(_viewportGrid, 1);
-        _root.Children.Add(_viewportGrid);
+        var viewportHost = new Grid();
+        viewportHost.Children.Add(_viewportGrid);
+        // Tools float over the left side of the viewport (Blender T-panel style).
+        viewportHost.Children.Add(BuildToolbar());
+        Grid.SetRow(viewportHost, 2);
+        Grid.SetColumn(viewportHost, 1);
+        _root.Children.Add(viewportHost);
 
         var sidePanel = BuildSidePanel();
         Grid.SetRow(sidePanel, 2);
@@ -288,13 +292,12 @@ public sealed partial class MainWindow : Window
         return bar;
     }
 
-    private StackPanel BuildToolbar()
+    private Border BuildToolbar()
     {
         var bar = new StackPanel
         {
             Spacing = 4,
             Padding = new Thickness(6),
-            Background = Brush(51, 51, 51),
             Width = 104,
         };
         bar.Children.Add(new TextBlock { Text = "ツール", FontSize = 12 });
@@ -347,7 +350,46 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(0, 12, 0, 0),
             TextWrapping = TextWrapping.Wrap,
         });
-        return bar;
+        return new Border
+        {
+            Background = new SolidColorBrush(
+                Windows.UI.Color.FromArgb(215, 45, 45, 48)),
+            CornerRadius = new CornerRadius(6),
+            Margin = new Thickness(8),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Child = new ScrollViewer
+            {
+                Content = bar,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
+        };
+    }
+
+    private Grid BuildOutlinerPanel()
+    {
+        var panel = new Grid
+        {
+            Background = Brush(51, 51, 51),
+            Padding = new Thickness(10),
+            RowSpacing = 6,
+        };
+        panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        panel.RowDefinitions.Add(new RowDefinition
+            { Height = new GridLength(1, GridUnitType.Star) });
+        var header = new TextBlock { Text = "アウトライナ", FontSize = 13 };
+        Grid.SetRow(header, 0);
+        panel.Children.Add(header);
+        _outliner = new ListView
+        {
+            SelectionMode = ListViewSelectionMode.Extended,
+            Background = Brush(43, 43, 43),
+        };
+        _outliner.SelectionChanged += OnOutlinerSelectionChanged;
+        Grid.SetRow(_outliner, 1);
+        panel.Children.Add(_outliner);
+        return panel;
     }
 
     private static (string Label, string BaseName, Func<string, MeshObject> Factory)[]
@@ -373,22 +415,7 @@ public sealed partial class MainWindow : Window
             Background = Brush(51, 51, 51),
         };
 
-        panel.Children.Add(new TextBlock { Text = "アウトライナ", FontSize = 13 });
-        _outliner = new ListView
-        {
-            Height = 180,
-            SelectionMode = ListViewSelectionMode.Extended,
-            Background = Brush(43, 43, 43),
-        };
-        _outliner.SelectionChanged += OnOutlinerSelectionChanged;
-        panel.Children.Add(_outliner);
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = "プロパティ",
-            FontSize = 13,
-            Margin = new Thickness(0, 8, 0, 0),
-        });
+        panel.Children.Add(new TextBlock { Text = "プロパティ", FontSize = 13 });
         _nameBox = new TextBox { Header = "名前", FontSize = 12 };
         _nameBox.LostFocus += (_, _) => RenameActiveObject();
         _nameBox.KeyDown += (_, e) =>
