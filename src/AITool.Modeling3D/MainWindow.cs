@@ -758,6 +758,7 @@ public sealed partial class MainWindow : Window
             SpinButtonPlacementMode =
                 NumberBoxSpinButtonPlacementMode.Compact,
         };
+        HideClearButton(segmentBox);
         segmentBox.ValueChanged += (_, e) =>
         {
             if (!double.IsNaN(e.NewValue))
@@ -829,6 +830,7 @@ public sealed partial class MainWindow : Window
             MinWidth = 0,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
         };
+        HideClearButton(box);
         box.ValueChanged += (_, e) =>
         {
             if (!double.IsNaN(e.NewValue) && e.NewValue > 0)
@@ -836,6 +838,32 @@ public sealed partial class MainWindow : Window
         };
         row.Children.Add(box);
         return row;
+    }
+
+    /// <summary>
+    /// Hides the clear (x) button inside a NumberBox: the app-wide
+    /// TextBox style does not reach its inner text box, so set
+    /// TextWrapping on it (and collapse the DeleteButton part)
+    /// once the template is applied.
+    /// </summary>
+    private static void HideClearButton(NumberBox box)
+    {
+        void Apply()
+        {
+            void Walk(DependencyObject node)
+            {
+                if (node is TextBox textBox)
+                    textBox.TextWrapping = TextWrapping.Wrap;
+                if (node is FrameworkElement { Name: "DeleteButton" } part)
+                    part.Visibility = Visibility.Collapsed;
+                for (var i = 0;
+                     i < VisualTreeHelper.GetChildrenCount(node); i++)
+                    Walk(VisualTreeHelper.GetChild(node, i));
+            }
+            Walk(box);
+        }
+        box.Loaded += (_, _) => Apply();
+        box.GotFocus += (_, _) => Apply();
     }
 
     private void SyncToolSettings()
@@ -1310,6 +1338,7 @@ public sealed partial class MainWindow : Window
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
                 SmallChange = 0.1,
             };
+            HideClearButton(box);
             box.ValueChanged += (_, _) =>
             {
                 if (!_refreshingPanel) onChanged();

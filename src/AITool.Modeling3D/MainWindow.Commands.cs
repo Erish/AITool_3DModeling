@@ -927,6 +927,7 @@ public sealed partial class MainWindow
             Maximum = maximum,
             SmallChange = 0.05,
         };
+        HideClearButton(box);
         var dialog = new ContentDialog
         {
             Title = title,
