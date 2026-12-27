@@ -56,6 +56,26 @@ public static class MeshOps
         return false;
     }
 
+    /// <summary>Quad faces that contain <paramref name="edge"/> itself.</summary>
+    private static List<StripFace> EntryFaces(MeshObject mesh,
+        (int A, int B) edge)
+    {
+        var result = new List<StripFace>();
+        for (var i = 0; i < mesh.Faces.Count; i++)
+        {
+            var face = mesh.Faces[i];
+            if (face.Length != 4 || !FaceHasEdge(face, edge)) continue;
+            var start = -1;
+            for (var j = 0; j < 4; j++)
+                if (NormalizeEdge(face[j], face[(j + 1) % 4]) == edge)
+                    start = j;
+            var opposite = NormalizeEdge(face[(start + 2) % 4],
+                face[(start + 3) % 4]);
+            result.Add(new StripFace(i, edge, opposite, false));
+        }
+        return result;
+    }
+
     /// <summary>
     /// Walks the quad strip through <paramref name="edge"/> in both
     /// directions (Maya/Blender edge-loop traversal). Stops at boundaries,
@@ -209,15 +229,16 @@ public static class MeshOps
     }
 
     /// <summary>
-    /// Offsets an edge loop: inserts a new loop on both sides of the loop
-    /// through <paramref name="edge"/>, at <paramref name="amount"/>
-    /// (0..0.5) of each adjacent quad's width. Returns the new loop edges.
+    /// Offsets an edge: inserts a new edge on both sides of
+    /// <paramref name="edge"/> itself (the clicked edge is the center),
+    /// at <paramref name="amount"/> (0..0.5) of each adjacent quad's
+    /// width. Returns the new edges.
     /// </summary>
     public static List<(int A, int B)> OffsetEdgeLoop(MeshObject mesh,
         (int A, int B) edge, float amount = 0.2f)
     {
         var t = Math.Clamp(amount, 0.01f, 0.49f);
-        return SplitStrip(mesh, edge, new[] { t, 1f - t }, offsetMode: true);
+        return SplitStrip(mesh, edge, new[] { t }, offsetMode: true);
     }
 
     /// <summary>
@@ -345,7 +366,7 @@ public static class MeshOps
         var segments = new List<(Vector3, Vector3)>();
         var t = Math.Clamp(amount, 0.01f, 0.49f);
         var normalized = NormalizeEdge(edge.A, edge.B);
-        foreach (var stripFace in CollectStrip(mesh, normalized))
+        foreach (var stripFace in EntryFaces(mesh, normalized))
         {
             var face = mesh.Faces[stripFace.FaceIndex];
             var start = -1;
@@ -362,9 +383,7 @@ public static class MeshOps
             var v1 = mesh.Vertices[face[(start + 1) % 4]];
             var v2 = mesh.Vertices[face[(start + 2) % 4]];
             var v3 = mesh.Vertices[face[(start + 3) % 4]];
-            var cuts = !stripFace.HasNext && stripFace.Opposite != normalized
-                ? new[] { t }
-                : new[] { t, 1f - t };
+            var cuts = new[] { t };
             foreach (var cut in cuts)
                 segments.Add((v0 + (v3 - v0) * cut, v1 + (v2 - v1) * cut));
         }
@@ -375,7 +394,9 @@ public static class MeshOps
         (int A, int B) edge, float[] fractions, bool offsetMode)
     {
         var newEdges = new List<(int A, int B)>();
-        var strip = CollectStrip(mesh, NormalizeEdge(edge.A, edge.B));
+        var strip = offsetMode
+            ? EntryFaces(mesh, NormalizeEdge(edge.A, edge.B))
+            : CollectStrip(mesh, NormalizeEdge(edge.A, edge.B));
         if (strip.Count == 0) return newEdges;
         var stripFaces = strip.Select(f => f.FaceIndex).ToHashSet();
 
@@ -422,12 +443,7 @@ public static class MeshOps
             var v2 = face[(start + 2) % 4];
             var v3 = face[(start + 3) % 4];
 
-            // In offset mode an end face (no quad beyond its opposite edge)
-            // is only split near its entry edge.
-            var cuts = offsetMode && !stripFace.HasNext &&
-                       stripFace.Opposite != NormalizeEdge(edge.A, edge.B)
-                ? new[] { fractions[0] }
-                : fractions;
+            var cuts = fractions;
             var left = cuts.Select(t => PointOnEdge(v0, v3, t)).ToList();
             var right = cuts.Select(t => PointOnEdge(v1, v2, t)).ToList();
             for (var i = 0; i < cuts.Length; i++)

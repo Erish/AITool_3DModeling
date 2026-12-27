@@ -1252,7 +1252,7 @@ public sealed partial class MainWindow
                 }
             }
             _dragKind = DragKind.EdgeOffset;
-            _edgeOffsetAmount = 0.2f;
+            _edgeOffsetAmount = 0.01f;
             pane.Overlay.CapturePointer(e.Pointer);
             RenderViewport();
             e.Handled = true;
@@ -1331,13 +1331,10 @@ public sealed partial class MainWindow
     /// </summary>
     private void UpdateEdgeOffsetAmount(Point point)
     {
-        if (_edgeOffsetEdge is not { } edge || ActiveObject is not { } obj) return;
-        var cam = PaneCamera(_dragView);
-        var a = Project(cam, obj.TransformPoint(obj.Vertices[edge.A]));
-        var b = Project(cam, obj.TransformPoint(obj.Vertices[edge.B]));
-        if (a is not { } pa || b is not { } pb) return;
-        var distance = PointSegmentDistance(point,
-            new Point(pa.X, pa.Y), new Point(pb.X, pb.Y));
+        if (_edgeOffsetEdge == null || ActiveObject == null) return;
+        // Drag distance from the click point on the edge widens the
+        // offset symmetrically around the clicked edge.
+        var distance = Distance(point, _dragStart);
         _edgeOffsetAmount = (float)Math.Clamp(distance / 250.0, 0.01, 0.49);
         RenderViewport();
         UpdateStatus($"エッジオフセット量: {_edgeOffsetAmount:P0}（離すと確定、Escでキャンセル）");
