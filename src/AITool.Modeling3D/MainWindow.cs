@@ -188,8 +188,7 @@ public sealed partial class MainWindow : Window
         viewportHost.Children.Add(_viewportGrid);
         // Tools float over the left side of the viewport (Blender T-panel style).
         viewportHost.Children.Add(BuildToolbar());
-        viewportHost.Children.Add(BuildToolSettings());
-        viewportHost.Children.Add(BuildCreateMenu());
+        viewportHost.Children.Add(BuildViewportMenus());
         _polygonCountText = new TextBlock
         {
             FontSize = 12,
@@ -247,6 +246,7 @@ public sealed partial class MainWindow : Window
             Background = Brush(51, 51, 51),
         };
 
+        bar.Children.Add(BuildToolSettings());
         bar.Children.Add(new TextBlock
         {
             Text = "モード:",
@@ -406,21 +406,28 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    // Tool settings panel on the right edge of the viewport, paired with
-    // the toolbox on the left edge.
-    private Border BuildToolSettings()
+    // Tool settings (handle menu) in the top options bar, left of the
+    // component-mode controls.
+    private StackPanel BuildToolSettings()
     {
         var panel = new StackPanel
         {
+            Orientation = Orientation.Horizontal,
             Spacing = 4,
-            Padding = new Thickness(6),
-            Width = 150,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 12, 0),
         };
-        panel.Children.Add(new TextBlock { Text = "ツール設定", FontSize = 12 });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "ツール設定:",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
         _toolSettingsLabel = new TextBlock
         {
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.Orange),
+            VerticalAlignment = VerticalAlignment.Center,
         };
         panel.Children.Add(_toolSettingsLabel);
 
@@ -428,13 +435,9 @@ public sealed partial class MainWindow : Window
         {
             Text = "軸制限",
             FontSize = 12,
-            Margin = new Thickness(0, 8, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
         });
-        var axisRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-        };
         foreach (var (axis, label) in new[]
                  {
                      (Axis.None, "なし"), (Axis.X, "X"),
@@ -457,74 +460,46 @@ public sealed partial class MainWindow : Window
                 UpdateStatus();
             };
             _axisButtons[axis] = button;
-            axisRow.Children.Add(button);
+            panel.Children.Add(button);
         }
-        panel.Children.Add(axisRow);
 
-        panel.Children.Add(new TextBlock
+        var snapToggle = new ToggleButton
         {
-            Text = "スナップ",
+            Content = "スナップ常時",
             FontSize = 12,
-            Margin = new Thickness(0, 8, 0, 0),
-        });
-        var snapToggle = new ToggleSwitch
-        {
-            Header = "常時有効 (Ctrlでも可)",
-            FontSize = 12,
-            MinWidth = 0,
+            Margin = new Thickness(8, 0, 0, 0),
         };
-        snapToggle.Toggled += (_, _) => _snapEnabled = snapToggle.IsOn;
+        snapToggle.Click += (_, _) =>
+            _snapEnabled = snapToggle.IsChecked == true;
         panel.Children.Add(snapToggle);
-        panel.Children.Add(SnapRow("移動 (m)", _snapMove,
-            v => _snapMove = v));
-        panel.Children.Add(SnapRow("回転 (°)", _snapRotate,
-            v => _snapRotate = v));
-        panel.Children.Add(SnapRow("スケール", _snapScale,
-            v => _snapScale = v));
+        panel.Children.Add(SnapRow("移動", _snapMove, v => _snapMove = v));
+        panel.Children.Add(SnapRow("回転", _snapRotate, v => _snapRotate = v));
+        panel.Children.Add(SnapRow("スケール", _snapScale, v => _snapScale = v));
 
         panel.Children.Add(new TextBlock
         {
             Text = "ピボット",
             FontSize = 12,
-            Margin = new Thickness(0, 8, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
         });
-        var pivotCenter = new ToggleButton
+        var pivotBox = new ComboBox { FontSize = 12, MinWidth = 0 };
+        pivotBox.Items.Add("選択中心");
+        pivotBox.Items.Add("ワールド原点");
+        pivotBox.SelectedIndex = 0;
+        pivotBox.SelectionChanged += (_, _) =>
         {
-            Content = "選択中心",
-            FontSize = 12,
-            IsChecked = true,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-        };
-        var pivotOrigin = new ToggleButton
-        {
-            Content = "ワールド原点",
-            FontSize = 12,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-        };
-        pivotCenter.Click += (_, _) =>
-        {
-            _pivotWorldOrigin = false;
-            pivotCenter.IsChecked = true;
-            pivotOrigin.IsChecked = false;
+            _pivotWorldOrigin = pivotBox.SelectedIndex == 1;
             RenderViewport();
         };
-        pivotOrigin.Click += (_, _) =>
-        {
-            _pivotWorldOrigin = true;
-            pivotCenter.IsChecked = false;
-            pivotOrigin.IsChecked = true;
-            RenderViewport();
-        };
-        panel.Children.Add(pivotCenter);
-        panel.Children.Add(pivotOrigin);
+        panel.Children.Add(pivotBox);
 
         panel.Children.Add(new TextBlock
         {
-            Text = "ハンドルサイズ",
+            Text = "ハンドル",
             FontSize = 12,
-            Margin = new Thickness(0, 8, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
         });
         var gizmoSlider = new Slider
         {
@@ -532,6 +507,8 @@ public sealed partial class MainWindow : Window
             Maximum = 2.0,
             StepFrequency = 0.1,
             Value = 1.0,
+            Width = 80,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         gizmoSlider.ValueChanged += (_, e) =>
         {
@@ -539,22 +516,7 @@ public sealed partial class MainWindow : Window
             RenderViewport();
         };
         panel.Children.Add(gizmoSlider);
-
-        return new Border
-        {
-            Background = new SolidColorBrush(
-                Windows.UI.Color.FromArgb(215, 45, 45, 48)),
-            CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(8, 42, 8, 8),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Child = new ScrollViewer
-            {
-                Content = panel,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            },
-        };
+        return panel;
     }
 
     private StackPanel SnapRow(string label, float initial, Action<float> apply)
@@ -568,14 +530,13 @@ public sealed partial class MainWindow : Window
         {
             Text = label,
             FontSize = 12,
-            Width = 62,
             VerticalAlignment = VerticalAlignment.Center,
         });
         var box = new NumberBox
         {
             Value = initial,
             FontSize = 12,
-            Width = 72,
+            Width = 56,
             MinWidth = 0,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
         };
@@ -622,11 +583,12 @@ public sealed partial class MainWindow : Window
         ("複製 Ctrl+D", (Action)DuplicateSelected),
     };
 
-    // Creation menu at the top of the viewport; expands horizontally.
-    // Height matches the view-name label (26).
-    private Border BuildCreateMenu()
+    // Creation and mesh-edit menus at the top of the viewport; both open
+    // vertically (dropdown). Height matches the view-name label (26).
+    // Mesh-edit items call the same operations as the viewport toolbox.
+    private Border BuildViewportMenus()
     {
-        Button MenuButton(string text) => new()
+        DropDownButton MenuButton(string text) => new()
         {
             Content = text,
             FontSize = 12,
@@ -639,33 +601,32 @@ public sealed partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        var items = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Visibility = Visibility.Collapsed,
-        };
+        var createButton = MenuButton("作成");
+        var createFlyout = new MenuFlyout();
         foreach (var (label, baseName, factory) in PrimitiveFactories())
         {
-            var button = MenuButton(label);
+            var item = new MenuFlyoutItem { Text = label, FontSize = 12 };
             var captured = factory;
             var capturedName = baseName;
-            button.Click += (_, _) =>
-            {
-                AddPrimitive(capturedName, captured);
-                items.Visibility = Visibility.Collapsed;
-            };
-            items.Children.Add(button);
+            item.Click += (_, _) => AddPrimitive(capturedName, captured);
+            createFlyout.Items.Add(item);
         }
+        createButton.Flyout = createFlyout;
 
-        var toggle = MenuButton("作成");
-        toggle.Click += (_, _) => items.Visibility =
-            items.Visibility == Visibility.Visible
-                ? Visibility.Collapsed
-                : Visibility.Visible;
+        var meshButton = MenuButton("メッシュ編集");
+        var meshFlyout = new MenuFlyout();
+        foreach (var (label, action) in MeshEditOperations())
+        {
+            var item = new MenuFlyoutItem { Text = label, FontSize = 12 };
+            var captured = action;
+            item.Click += (_, _) => captured();
+            meshFlyout.Items.Add(item);
+        }
+        meshButton.Flyout = meshFlyout;
 
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
-        bar.Children.Add(toggle);
-        bar.Children.Add(items);
+        bar.Children.Add(createButton);
+        bar.Children.Add(meshButton);
         return new Border
         {
             Background = new SolidColorBrush(
