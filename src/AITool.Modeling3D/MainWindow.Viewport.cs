@@ -2060,7 +2060,21 @@ public sealed partial class MainWindow
         switch (_mode)
         {
             case ComponentMode.Vertex:
-                if (PickVertex(view, point) is { } vertex)
+                // Blender: Alt+click on an edge in vertex mode
+                // selects the edge loop's vertices.
+                if (PickEdge(view, point) is { } vertexEdge)
+                {
+                    if (!additive) _selectedVertices.Clear();
+                    foreach (var e in MeshOps.EdgeLoopSelect(
+                                 obj, vertexEdge, ring))
+                    {
+                        _selectedVertices.Add(e.A);
+                        _selectedVertices.Add(e.B);
+                    }
+                    UpdateStatus($"頂点ループを選択しました" +
+                        $"（{_selectedVertices.Count}頂点）。");
+                }
+                else if (PickVertex(view, point) is { } vertex)
                 {
                     if (!additive) _selectedVertices.Clear();
                     foreach (var v in MeshOps.VertexLoopSelect(
@@ -2083,6 +2097,43 @@ public sealed partial class MainWindow
                 break;
             case ComponentMode.Face:
             {
+                // Blender: Alt+click on an edge in face mode
+                // selects the row of faces perpendicular to it.
+                if (PickEdge(view, point) is { } faceEdge)
+                {
+                    var faceIndex = -1;
+                    var edgeIndexInFace = 0;
+                    for (var i = 0; i < obj.Faces.Count; i++)
+                    {
+                        var candidate = obj.Faces[i];
+                        for (var j = 0; j < candidate.Length; j++)
+                        {
+                            var a = candidate[j];
+                            var b = candidate[(j + 1) % candidate.Length];
+                            if ((a == faceEdge.A && b == faceEdge.B) ||
+                                (a == faceEdge.B && b == faceEdge.A))
+                            {
+                                faceIndex = i;
+                                edgeIndexInFace = j;
+                            }
+                        }
+                        if (faceIndex >= 0) break;
+                    }
+                    if (faceIndex >= 0)
+                    {
+                        var length = obj.Faces[faceIndex].Length;
+                        var index = ring
+                            ? (edgeIndexInFace + 1) % length
+                            : edgeIndexInFace;
+                        if (!additive) _selectedFaces.Clear();
+                        foreach (var f in MeshOps.FaceLoopSelect(
+                                     obj, faceIndex, index))
+                            _selectedFaces.Add(f);
+                        UpdateStatus($"面ループを選択しました" +
+                            $"（{_selectedFaces.Count}面）。");
+                        break;
+                    }
+                }
                 var cam = PaneCamera(view);
                 var (origin, direction) = ScreenRay(cam, point);
                 if (PickMesh(obj, origin, direction) is not { } hit) break;

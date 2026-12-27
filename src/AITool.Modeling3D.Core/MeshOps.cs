@@ -567,102 +567,74 @@ public static class MeshOps
             return result.ToList();
         }
 
-        // Coordinate-plane loop: look at the edge's start and end
-        // vertices; an axis (x/y/z) whose values are very close
-        // defines the loop plane, and connected edges whose both
-        // endpoints lie in that plane form the loop.
-        var a = mesh.Vertices[edge.A];
-        var b = mesh.Vertices[edge.B];
-        float Component(Vector3 v, int axis) =>
-            axis == 0 ? v.X : axis == 1 ? v.Y : v.Z;
-        var length = (b - a).Length();
-        var tolerance = MathF.Max(1e-4f, length * 0.01f);
-        var sharedAxes = Enumerable.Range(0, 3)
-            .Where(axis => MathF.Abs(Component(a, axis) -
-                                     Component(b, axis)) <= tolerance)
-            .ToList();
-        if (sharedAxes.Count > 0)
+        // Blender-style topological edge loop: the chain of edges
+        // connected end-to-end in a topologically straight line.
+        // Walk along a strip of quad faces containing the edge:
+        // cross to the neighboring face over the face edge at the
+        // current vertex, and the next loop edge is that face's
+        // other edge at the vertex. Stops at poles (vertices with
+        // more than four edges), triangles, and boundaries.
+        var startFace = -1;
+        for (var i = 0; i < mesh.Faces.Count; i++)
         {
-            // When two axes are shared (axis-aligned edge), prefer
-            // the axis with the larger mesh extent: it separates
-            // this loop from the rest of the mesh (e.g. a grid row
-            // instead of the whole flat plane).
-            var axis = sharedAxes
-                .OrderByDescending(candidate =>
-                    mesh.Vertices.Max(v => Component(v, candidate)) -
-                    mesh.Vertices.Min(v => Component(v, candidate)))
-                .First();
-            var planeValue = (Component(a, axis) +
-                              Component(b, axis)) / 2f;
-            bool InPlane(int vertex) =>
-                MathF.Abs(Component(mesh.Vertices[vertex], axis) -
-                          planeValue) <= tolerance;
-            var allEdges = AllEdges(mesh);
-            var queue = new Queue<(int A, int B)>();
-            queue.Enqueue(edge);
-            while (queue.Count > 0)
+            if (mesh.Faces[i].Length == 4 &&
+                FaceHasEdge(mesh.Faces[i], edge))
             {
-                var current = queue.Dequeue();
-                foreach (var candidate in allEdges)
-                {
-                    if (result.Contains(candidate)) continue;
-                    if (candidate.A != current.A &&
-                        candidate.A != current.B &&
-                        candidate.B != current.A &&
-                        candidate.B != current.B)
-                        continue;
-                    if (!InPlane(candidate.A) || !InPlane(candidate.B))
-                        continue;
-                    result.Add(candidate);
-                    queue.Enqueue(candidate);
-                }
+                startFace = i;
+                break;
             }
-            return result.ToList();
         }
-
-        // No shared axis (diagonal edge): straightest continuation
-        // through shared faces.
-        var edges = AllEdges(mesh);
+        if (startFace < 0) return result.ToList();
+        var allEdges = AllEdges(mesh);
+        int Valence(int vertex) =>
+            allEdges.Count(e => e.A == vertex || e.B == vertex);
         foreach (var startVertex in new[] { edge.A, edge.B })
         {
-            var current = edge;
+            var currentEdge = edge;
             var vertex = startVertex;
+            var face = startFace;
             for (var guard = 0; guard < 10000; guard++)
             {
-                var other = current.A == vertex ? current.B : current.A;
-                var direction = mesh.Vertices[vertex] - mesh.Vertices[other];
-                if (direction.LengthSquared() < 1e-12f) break;
-                direction = Vector3.Normalize(direction);
-                (int A, int B)? best = null;
-                var bestDot = -2f;
-                foreach (var candidate in edges)
+                if (Valence(vertex) > 4) break;
+                var currentFace = mesh.Faces[face];
+                if (currentFace.Length != 4) break;
+                // Face edge at the vertex other than the loop edge.
+                (int A, int B)? sideEdge = null;
+                for (var i = 0; i < 4; i++)
                 {
-                    if (candidate == current) continue;
-                    if (candidate.A != vertex && candidate.B != vertex)
-                        continue;
-                    var sharesFace = mesh.Faces.Any(face =>
-                        face.Contains(current.A) && face.Contains(current.B) &&
-                        face.Contains(candidate.A) &&
-                        face.Contains(candidate.B));
-                    if (!sharesFace) continue;
-                    var next = candidate.A == vertex
-                        ? candidate.B : candidate.A;
-                    var candidateDirection =
-                        mesh.Vertices[next] - mesh.Vertices[vertex];
-                    if (candidateDirection.LengthSquared() < 1e-12f)
-                        continue;
-                    var dot = Vector3.Dot(direction,
-                        Vector3.Normalize(candidateDirection));
-                    if (dot > bestDot)
+                    var candidate = NormalizeEdge(currentFace[i],
+                        currentFace[(i + 1) % 4]);
+                    if (candidate != currentEdge &&
+                        (candidate.A == vertex || candidate.B == vertex))
+                        sideEdge = candidate;
+                }
+                if (sideEdge is not { } shared) break;
+                var neighbor = -1;
+                for (var i = 0; i < mesh.Faces.Count; i++)
+                {
+                    if (i != face && mesh.Faces[i].Length == 4 &&
+                        FaceHasEdge(mesh.Faces[i], shared))
                     {
-                        bestDot = dot;
-                        best = candidate;
+                        neighbor = i;
+                        break;
                     }
                 }
-                if (best is not { } nextEdge) break;
-                if (!result.Add(nextEdge)) break;
-                vertex = nextEdge.A == vertex ? nextEdge.B : nextEdge.A;
-                current = nextEdge;
+                if (neighbor < 0) break;
+                var neighborFace = mesh.Faces[neighbor];
+                (int A, int B)? nextEdge = null;
+                for (var i = 0; i < 4; i++)
+                {
+                    var candidate = NormalizeEdge(neighborFace[i],
+                        neighborFace[(i + 1) % 4]);
+                    if (candidate != shared &&
+                        (candidate.A == vertex || candidate.B == vertex))
+                        nextEdge = candidate;
+                }
+                if (nextEdge is not { } next) break;
+                if (!result.Add(next)) break;
+                vertex = next.A == vertex ? next.B : next.A;
+                currentEdge = next;
+                face = neighbor;
             }
         }
         return result.ToList();
