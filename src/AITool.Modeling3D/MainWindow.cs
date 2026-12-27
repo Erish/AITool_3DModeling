@@ -57,6 +57,9 @@ public sealed partial class MainWindow : Window
     private bool _extrudeDragMode;
     private SceneDocument? _extrudeSnapshot;
     private HashSet<int> _extrudeFacesBefore = new();
+    private bool _edgeLoopMode;
+    private (int A, int B)? _edgeLoopEdge;
+    private float _edgeLoopFraction = 0.5f;
     private TextBlock? _toolSettingsLabel;
     private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();
     private bool _showGrid = true;

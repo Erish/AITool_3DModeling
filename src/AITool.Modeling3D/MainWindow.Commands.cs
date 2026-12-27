@@ -350,21 +350,57 @@ public sealed partial class MainWindow
         return true;
     }
 
+    /// <summary>
+    /// Edge-loop placement mode: the loop is added for the selected edge.
+    /// Dragging along the edge positions the loop at that point on the
+    /// edge; a plain click places it at the edge center. Esc cancels.
+    /// </summary>
     private void EdgeLoopActive()
     {
-        if (!EnsureEdgeSelection()) return;
-        if (ActiveObject is not { } obj) return;
-        var edge = _selectedEdges.First();
+        if (ActiveLocked()) return;
+        if (ActiveObject == null)
+        {
+            _ = ShowMessageAsync("オブジェクトが選択されていません。");
+            return;
+        }
+        if (_mode != ComponentMode.Edge) SetComponentMode(ComponentMode.Edge);
+        _edgeLoopMode = true;
+        _edgeLoopEdge = _selectedEdges.Count > 0 ? _selectedEdges.First() : null;
+        _edgeLoopFraction = 0.5f;
+        RenderViewport();
+        UpdateStatus(_edgeLoopEdge != null
+            ? "エッジループ: エッジに沿ってドラッグで位置を指定、クリックで中心に配置、Escでキャンセル"
+            : "エッジループ: ループを通すエッジをクリック（中心）またはドラッグ（位置指定）、Escでキャンセル");
+    }
+
+    private void ConfirmEdgeLoop(float fraction)
+    {
+        _edgeLoopMode = false;
+        if (ActiveObject is not { } obj || _edgeLoopEdge is not { } edge)
+        {
+            _edgeLoopEdge = null;
+            RefreshAll();
+            return;
+        }
+        _edgeLoopEdge = null;
         var created = new List<(int A, int B)>();
         Execute(() =>
         {
-            created = MeshOps.InsertEdgeLoop(obj, edge);
+            created = MeshOps.InsertEdgeLoop(obj, edge, fraction);
             _selectedEdges.Clear();
             foreach (var e in created) _selectedEdges.Add(e);
         });
         UpdateStatus(created.Count > 0
-            ? $"エッジループを挿入しました（{created.Count}エッジ）。"
+            ? $"エッジループを挿入しました（{created.Count}エッジ、位置 {fraction:P0}）。"
             : "四角形フェースのストリップが見つかりませんでした。");
+    }
+
+    private void CancelEdgeLoop()
+    {
+        _edgeLoopMode = false;
+        _edgeLoopEdge = null;
+        RenderViewport();
+        UpdateStatus("エッジループをキャンセルしました。");
     }
 
     private async Task EdgeOffsetAsync()

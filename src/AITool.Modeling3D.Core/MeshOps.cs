@@ -119,9 +119,94 @@ public static class MeshOps
     /// Returns the new loop edges. Empty when the edge is not in any quad.
     /// </summary>
     public static List<(int A, int B)> InsertEdgeLoop(MeshObject mesh,
-        (int A, int B) edge, float fraction = 0.5f) =>
-        SplitStrip(mesh, edge, new[] { Math.Clamp(fraction, 0.01f, 0.99f) },
-            offsetMode: false);
+        (int A, int B) edge, float fraction = 0.5f)
+    {
+        var newEdges = new List<(int A, int B)>();
+        var t = Math.Clamp(fraction, 0.01f, 0.99f);
+        var strip = CollectStrip(mesh, NormalizeEdge(edge.A, edge.B));
+        if (strip.Count == 0) return newEdges;
+        var stripFaces = strip.Select(f => f.FaceIndex).ToHashSet();
+
+        // Points on the entry/opposite edges of each strip quad; the loop
+        // crosses the selected edge at fraction t from edge.A to edge.B.
+        var pointByEdge = new Dictionary<(int, int), (int Vertex, float FromMin)>();
+        var insertions = new List<(int FaceIndex, int Vertex, float FromMin,
+            (int, int) Edge)>();
+        (int Vertex, float FromMin) PointOnEdge(int from, int to, float s)
+        {
+            var normalized = NormalizeEdge(from, to);
+            if (pointByEdge.TryGetValue(normalized, out var existing))
+                return existing;
+            var fromMin = from < to ? s : 1f - s;
+            var index = mesh.Vertices.Count;
+            mesh.Vertices.Add(mesh.Vertices[from] +
+                (mesh.Vertices[to] - mesh.Vertices[from]) * s);
+            if (mesh.Uvs.Count > Math.Max(from, to))
+                mesh.Uvs.Add(mesh.Uvs[from] + (mesh.Uvs[to] - mesh.Uvs[from]) * s);
+            pointByEdge[normalized] = (index, fromMin);
+            for (var i = 0; i < mesh.Faces.Count; i++)
+            {
+                if (stripFaces.Contains(i)) continue;
+                if (FaceHasEdge(mesh.Faces[i], normalized))
+                    insertions.Add((i, index, fromMin, normalized));
+            }
+            return (index, fromMin);
+        }
+
+        foreach (var stripFace in strip)
+        {
+            var face = mesh.Faces[stripFace.FaceIndex];
+            var start = -1;
+            for (var i = 0; i < 4; i++)
+            {
+                if (NormalizeEdge(face[i], face[(i + 1) % 4]) == stripFace.Entry)
+                {
+                    start = i;
+                    break;
+                }
+            }
+            var v0 = face[start];
+            var v1 = face[(start + 1) % 4];
+            var v2 = face[(start + 2) % 4];
+            var v3 = face[(start + 3) % 4];
+
+            int entryPoint;
+            float s;
+            if (pointByEdge.TryGetValue(stripFace.Entry, out var known))
+            {
+                entryPoint = known.Vertex;
+                s = v0 < v1 ? known.FromMin : 1f - known.FromMin;
+            }
+            else
+            {
+                // Entry is the selected edge: t measured from edge.A.
+                s = v0 == edge.A ? t : 1f - t;
+                entryPoint = PointOnEdge(v0, v1, s).Vertex;
+            }
+            var oppositePoint = PointOnEdge(v3, v2, s).Vertex;
+            newEdges.Add(NormalizeEdge(entryPoint, oppositePoint));
+            mesh.Faces[stripFace.FaceIndex] =
+                new[] { v0, entryPoint, oppositePoint, v3 };
+            mesh.Faces.Add(new[] { entryPoint, v1, v2, oppositePoint });
+        }
+
+        foreach (var group in insertions.GroupBy(x => x.FaceIndex))
+        {
+            var face = mesh.Faces[group.Key].ToList();
+            foreach (var item in group)
+            {
+                for (var i = 0; i < face.Count; i++)
+                {
+                    var j = (i + 1) % face.Count;
+                    if (NormalizeEdge(face[i], face[j]) != item.Edge) continue;
+                    face.Insert(i + 1, item.Vertex);
+                    break;
+                }
+            }
+            mesh.Faces[group.Key] = face.ToArray();
+        }
+        return newEdges;
+    }
 
     /// <summary>
     /// Offsets an edge loop: inserts a new loop on both sides of the loop
@@ -133,6 +218,57 @@ public static class MeshOps
     {
         var t = Math.Clamp(amount, 0.01f, 0.49f);
         return SplitStrip(mesh, edge, new[] { t, 1f - t }, offsetMode: true);
+    }
+
+    /// <summary>
+    /// Preview segments (local space) for a loop inserted through
+    /// <paramref name="edge"/> at <paramref name="fraction"/> along it,
+    /// without modifying the mesh.
+    /// </summary>
+    public static List<(Vector3 A, Vector3 B)> EdgeLoopPreview(MeshObject mesh,
+        (int A, int B) edge, float fraction)
+    {
+        var segments = new List<(Vector3, Vector3)>();
+        var pointByEdge = new Dictionary<(int, int), float>();
+        var t = Math.Clamp(fraction, 0.01f, 0.99f);
+        foreach (var stripFace in CollectStrip(mesh, NormalizeEdge(edge.A, edge.B)))
+        {
+            var face = mesh.Faces[stripFace.FaceIndex];
+            var start = -1;
+            for (var i = 0; i < 4; i++)
+            {
+                if (NormalizeEdge(face[i], face[(i + 1) % 4]) == stripFace.Entry)
+                {
+                    start = i;
+                    break;
+                }
+            }
+            if (start < 0) continue;
+            var v0 = face[start];
+            var v1 = face[(start + 1) % 4];
+            var v2 = face[(start + 2) % 4];
+            var v3 = face[(start + 3) % 4];
+            float s;
+            var entryKey = stripFace.Entry;
+            if (pointByEdge.TryGetValue(entryKey, out var known))
+            {
+                s = v0 < v1 ? known : 1f - known;
+            }
+            else
+            {
+                s = v0 == edge.A ? t : 1f - t;
+                pointByEdge[entryKey] = v0 < v1 ? s : 1f - s;
+            }
+            var oppositeKey = stripFace.Opposite;
+            if (!pointByEdge.ContainsKey(oppositeKey))
+                pointByEdge[oppositeKey] = v3 < v2 ? s : 1f - s;
+            var entryPoint = mesh.Vertices[v0] +
+                (mesh.Vertices[v1] - mesh.Vertices[v0]) * s;
+            var oppositePoint = mesh.Vertices[v3] +
+                (mesh.Vertices[v2] - mesh.Vertices[v3]) * s;
+            segments.Add((entryPoint, oppositePoint));
+        }
+        return segments;
     }
 
     private static List<(int A, int B)> SplitStrip(MeshObject mesh,
