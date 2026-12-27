@@ -99,6 +99,13 @@ public sealed partial class MainWindow : Window
     private ListView _outliner = null!;
     private TextBlock _statusText = null!;
     private TextBlock _statsText = null!;
+    private TextBlock _propertiesHeader = null!;
+    private StackPanel _objectPropsPanel = null!;
+    private StackPanel _componentPropsPanel = null!;
+    private TextBlock _componentInfoText = null!;
+    private readonly NumberBox[] _localPositionBoxes = new NumberBox[3];
+    private readonly NumberBox[] _worldCenterBoxes = new NumberBox[3];
+    private readonly NumberBox[] _localCenterBoxes = new NumberBox[3];
     private TextBlock _polygonCountText = null!;
     private TextBox _nameBox = null!;
     private readonly NumberBox[] _positionBoxes = new NumberBox[3];
@@ -1025,21 +1032,45 @@ public sealed partial class MainWindow : Window
             Background = Brush(51, 51, 51),
         };
 
-        page1.Children.Add(new TextBlock { Text = "プロパティ", FontSize = 13 });
+        _propertiesHeader = new TextBlock { Text = "プロパティ", FontSize = 13 };
+        page1.Children.Add(_propertiesHeader);
+
+        // Object properties (object mode / nothing selected).
+        _objectPropsPanel = new StackPanel { Spacing = 6 };
         _nameBox = new TextBox { Header = "名前", FontSize = 12 };
         _nameBox.LostFocus += (_, _) => RenameActiveObject();
         _nameBox.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter) RenameActiveObject();
         };
-        page1.Children.Add(_nameBox);
+        _objectPropsPanel.Children.Add(_nameBox);
+        _objectPropsPanel.Children.Add(TransformRow("ワールド位置 (m)",
+            _positionBoxes, () => ApplyTransformFromPanel()));
+        _objectPropsPanel.Children.Add(TransformRow("回転 (°)", _rotationBoxes,
+            () => ApplyTransformFromPanel()));
+        _objectPropsPanel.Children.Add(TransformRow("スケール", _scaleBoxes,
+            () => ApplyTransformFromPanel()));
+        _objectPropsPanel.Children.Add(TransformRow("ローカル位置 (m)",
+            _localPositionBoxes, () => ApplyLocalPositionFromPanel()));
+        page1.Children.Add(_objectPropsPanel);
 
-        page1.Children.Add(TransformRow("位置 (m)", _positionBoxes,
-            () => ApplyTransformFromPanel()));
-        page1.Children.Add(TransformRow("回転 (°)", _rotationBoxes,
-            () => ApplyTransformFromPanel()));
-        page1.Children.Add(TransformRow("スケール", _scaleBoxes,
-            () => ApplyTransformFromPanel()));
+        // Component properties (vertex/edge/face selection).
+        _componentPropsPanel = new StackPanel
+        {
+            Spacing = 6,
+            Visibility = Visibility.Collapsed,
+        };
+        _componentInfoText = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        _componentPropsPanel.Children.Add(_componentInfoText);
+        _componentPropsPanel.Children.Add(TransformRow("ワールド座標 (中心, m)",
+            _worldCenterBoxes, () => ApplyComponentCenter(world: true)));
+        _componentPropsPanel.Children.Add(TransformRow("ローカル座標 (中心, m)",
+            _localCenterBoxes, () => ApplyComponentCenter(world: false)));
+        page1.Children.Add(_componentPropsPanel);
 
         _statsText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
         page1.Children.Add(_statsText);
@@ -1423,10 +1454,13 @@ public sealed partial class MainWindow : Window
             _nameBox.Text = obj?.Name ?? "";
             _nameBox.IsEnabled = obj != null;
             SetBoxes(_positionBoxes, obj?.Position ?? Vector3.Zero);
+            SetBoxes(_localPositionBoxes, obj?.Position ?? Vector3.Zero);
             SetBoxes(_rotationBoxes, obj?.RotationDegrees ?? Vector3.Zero);
             SetBoxes(_scaleBoxes, obj?.Scale ?? Vector3.One);
-            foreach (var box in _positionBoxes.Concat(_rotationBoxes).Concat(_scaleBoxes))
+            foreach (var box in _positionBoxes.Concat(_rotationBoxes)
+                         .Concat(_scaleBoxes).Concat(_localPositionBoxes))
                 box.IsEnabled = obj != null;
+            RefreshComponentProperties(obj);
             RefreshMaterialPanel(obj);
             _smoothToggle.IsOn = obj?.SmoothShading ?? false;
             _smoothToggle.IsEnabled = obj != null;
@@ -1443,6 +1477,138 @@ public sealed partial class MainWindow : Window
         {
             _refreshingPanel = false;
         }
+    }
+
+    /// <summary>
+    /// Right-pane properties follow the selection: object info in
+    /// object mode, vertex/edge/face info (world + local center) when
+    /// components are selected.
+    /// </summary>
+    private void RefreshComponentProperties(MeshObject? obj)
+    {
+        var vertices = SelectedComponentVertices();
+        var showComponent = obj != null && _mode != ComponentMode.Object &&
+            vertices.Count > 0;
+        _objectPropsPanel.Visibility = showComponent
+            ? Visibility.Collapsed : Visibility.Visible;
+        _componentPropsPanel.Visibility = showComponent
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (!showComponent || obj == null)
+        {
+            _propertiesHeader.Text = "プロパティ";
+            return;
+        }
+
+        var localCenter = vertices.Aggregate(Vector3.Zero,
+            (sum, i) => sum + obj.Vertices[i]) / vertices.Count;
+        var worldCenter = obj.TransformPoint(localCenter);
+        SetBoxes(_worldCenterBoxes, worldCenter);
+        SetBoxes(_localCenterBoxes, localCenter);
+        foreach (var box in _worldCenterBoxes.Concat(_localCenterBoxes))
+            box.IsEnabled = !obj.Locked;
+
+        string F(Vector3 v) => $"({v.X:0.###}, {v.Y:0.###}, {v.Z:0.###})";
+        var lines = new List<string> { $"オブジェクト: {obj.Name}" };
+        switch (_mode)
+        {
+            case ComponentMode.Vertex:
+                _propertiesHeader.Text = "プロパティ（頂点）";
+                lines.Add($"選択頂点: {_selectedVertices.Count} 個");
+                if (_selectedVertices.Count == 1)
+                {
+                    var index = _selectedVertices.First();
+                    lines.Add($"頂点番号: {index}");
+                    if (index < obj.Uvs.Count)
+                        lines.Add($"UV: ({obj.Uvs[index].X:0.###}, " +
+                                  $"{obj.Uvs[index].Y:0.###})");
+                }
+                break;
+            case ComponentMode.Edge:
+                _propertiesHeader.Text = "プロパティ（辺）";
+                lines.Add($"選択辺: {_selectedEdges.Count} 本");
+                if (_selectedEdges.Count == 1)
+                {
+                    var edge = _selectedEdges.First();
+                    var a = obj.Vertices[edge.A];
+                    var b = obj.Vertices[edge.B];
+                    lines.Add($"頂点: {edge.A} - {edge.B}");
+                    lines.Add($"長さ (ローカル): {(b - a).Length():0.###} m");
+                    lines.Add("長さ (ワールド): " +
+                        $"{(obj.TransformPoint(b) - obj.TransformPoint(a)).Length():0.###} m");
+                }
+                break;
+            case ComponentMode.Face:
+                _propertiesHeader.Text = "プロパティ（面）";
+                lines.Add($"選択面: {_selectedFaces.Count} 枚");
+                if (_selectedFaces.Count == 1)
+                {
+                    var faceIndex = _selectedFaces.First();
+                    var face = obj.Faces[faceIndex];
+                    lines.Add($"面番号: {faceIndex} / 頂点数: {face.Length}");
+                    lines.Add($"頂点: {string.Join(", ", face)}");
+                    var normal = obj.FaceNormalLocal(faceIndex);
+                    lines.Add($"法線 (ローカル): {F(normal)}");
+                    var worldNormal = Vector3.Normalize(Vector3.TransformNormal(
+                        normal, obj.WorldMatrix()));
+                    lines.Add($"法線 (ワールド): {F(worldNormal)}");
+                    var slot = obj.FaceSlot(faceIndex);
+                    var material = _scene.SlotMaterial(obj, slot);
+                    lines.Add($"マテリアル: {material?.Name ?? "-"} (スロット {slot})");
+                }
+                break;
+        }
+        _componentInfoText.Text = string.Join("\n", lines);
+    }
+
+    private void ApplyComponentCenter(bool world)
+    {
+        if (_refreshingPanel || ActiveObject is not { } obj || obj.Locked)
+            return;
+        var vertices = SelectedComponentVertices();
+        if (vertices.Count == 0) return;
+        var localCenter = vertices.Aggregate(Vector3.Zero,
+            (sum, i) => sum + obj.Vertices[i]) / vertices.Count;
+        Vector3 deltaLocal;
+        if (world)
+        {
+            var target = ReadBoxes(_worldCenterBoxes,
+                obj.TransformPoint(localCenter));
+            if (!Matrix4x4.Invert(obj.WorldMatrix(), out var inverse))
+                return;
+            deltaLocal = Vector3.Transform(target, inverse) - localCenter;
+        }
+        else
+        {
+            deltaLocal = ReadBoxes(_localCenterBoxes, localCenter) -
+                localCenter;
+        }
+        if (deltaLocal.LengthSquared() < 1e-12f) return;
+        var component = _mode switch
+        {
+            ComponentMode.Vertex => "頂点",
+            ComponentMode.Edge => "辺",
+            ComponentMode.Face => "面",
+            _ => "オブジェクト",
+        };
+        Execute(() =>
+        {
+            foreach (var index in vertices)
+                obj.Vertices[index] += deltaLocal;
+        }, $"{obj.Name}:{component}を移動");
+    }
+
+    private void ApplyLocalPositionFromPanel()
+    {
+        if (_refreshingPanel || ActiveObject is not { } obj || obj.Locked)
+            return;
+        // No parent hierarchy yet: local position equals world position.
+        obj.Position = ReadBoxes(_localPositionBoxes, obj.Position);
+        _dirty = true;
+        RenderViewport();
+        UpdateTitle();
+        _refreshingPanel = true;
+        SetBoxes(_positionBoxes, obj.Position);
+        _refreshingPanel = false;
     }
 
     private void RefreshModifierPanel(MeshObject? obj)
