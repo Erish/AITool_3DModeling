@@ -50,7 +50,6 @@ public sealed partial class MainWindow
     private int _uvMeshKey;
     private int _uvDotsKey;
     private double _uvDotsScale; // scale the dot size was built for
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _uvDotsResizeTimer;
 
     // Path segment endpoints per vertex, for drag-time point updates.
     private readonly Dictionary<int, List<(PathFigure? Figure,
@@ -203,8 +202,6 @@ public sealed partial class MainWindow
             _uvDotsKey = 0;
             _uvCornerRefs.Clear();
             _uvDotRefs.Clear();
-            _uvDotsResizeTimer?.Stop();
-            _uvDotsResizeTimer = null;
         };
         root.KeyDown += OnUvKeyDown;
         root.IsTabStop = true;
@@ -624,13 +621,14 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Updates only the path points of the given vertices.</summary>
-    private void UpdateUvPoints(MeshObject obj, IEnumerable<int> vertices)
+    private void UpdateUvPoints(MeshObject obj, IEnumerable<int> vertices,
+        bool dotsOnly = false)
     {
         foreach (var vertex in vertices)
         {
             var uv = obj.Uvs[vertex];
             var point = new Point(uv.X, uv.Y);
-            if (_uvCornerRefs.TryGetValue(vertex, out var corners))
+            if (!dotsOnly && _uvCornerRefs.TryGetValue(vertex, out var corners))
             {
                 foreach (var (figure, segment) in corners)
                 {
@@ -652,31 +650,24 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>Dot size follows zoom, resized once zooming settles.</summary>
+    /// <summary>
+    /// Dot size follows zoom. Dots live in UV space, so without resizing
+    /// they grow with the zoom and cover the view in white squares;
+    /// resize immediately once the scale drifts enough, in place.
+    /// </summary>
     private void ScheduleUvDotsResize()
     {
-        if (Math.Abs(_uvScale - _uvDotsScale) / _uvDotsScale < 0.25)
-            return;
-        _uvDotsResizeTimer ??= CreateUvDotsResizeTimer();
-        _uvDotsResizeTimer.Stop();
-        _uvDotsResizeTimer.Start();
+        if (_uvDotsScale <= 0) return;
+        var ratio = _uvScale / _uvDotsScale;
+        if (ratio is > 0.8 and < 1.25) return;
+        ResizeUvDotsNow();
     }
 
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateUvDotsResizeTimer()
+    private void ResizeUvDotsNow()
     {
-        var timer = Microsoft.UI.Dispatching.DispatcherQueue
-            .GetForCurrentThread().CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(150);
-        timer.IsRepeating = false;
-        timer.Tick += (_, _) =>
-        {
-            if (ActiveObject is { } obj && _uvWindow != null)
-            {
-                RebuildUvDots(obj);
-                _uvDotsKey = ComputeUvDotsKey(obj);
-            }
-        };
-        return timer;
+        if (ActiveObject is not { } obj || _uvWindow == null) return;
+        _uvDotsScale = _uvScale;
+        UpdateUvPoints(obj, _uvDotRefs.Keys, dotsOnly: true);
     }
 
     private void UpdateUvStatus(MeshObject obj)
