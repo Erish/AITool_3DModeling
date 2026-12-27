@@ -1091,7 +1091,7 @@ public sealed partial class MainWindow : Window
 
     private (string Label, Action Action, string Icon)[] FaceOperations() => new[]
     {
-        ("面を張る", (Action)MakeFaceActive, Icons.MakeFace),
+        ("面を張る G", (Action)MakeFaceActive, Icons.MakeFace),
         ("細分化", (Action)SubdivideActive, Icons.Subdivide),
         ("三角化", (Action)TriangulateActive, Icons.Triangulate),
         ("法線反転", (Action)FlipActive, Icons.Flip),

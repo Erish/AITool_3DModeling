@@ -2551,6 +2551,10 @@ public sealed partial class MainWindow
             case VirtualKey.J:
                 ConnectVerticesActive();
                 break;
+            case VirtualKey.G:
+                MakeFaceActive();
+                e.Handled = true;
+                break;
             case VirtualKey.K:
                 KnifeActive();
                 break;

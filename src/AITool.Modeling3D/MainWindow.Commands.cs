@@ -78,7 +78,7 @@ public sealed partial class MainWindow
         vertexMenu.Items.Add(MenuItem("頂点をマージ...", () => _ = MergeAsync()));
         objectMenu.Items.Add(vertexMenu);
         var faceMenu = new MenuFlyoutSubItem { Text = "面" };
-        faceMenu.Items.Add(MenuItem("面を張る", MakeFaceActive));
+        faceMenu.Items.Add(MenuItem("面を張る (G)", MakeFaceActive));
         faceMenu.Items.Add(MenuItem("細分化", SubdivideActive));
         faceMenu.Items.Add(MenuItem("三角化", TriangulateActive));
         faceMenu.Items.Add(MenuItem("法線を反転", FlipActive));
