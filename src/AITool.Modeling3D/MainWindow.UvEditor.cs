@@ -88,7 +88,9 @@ public sealed partial class MainWindow
             Orientation = Orientation.Horizontal,
             Spacing = 4,
             Padding = new Thickness(6),
+            Background = Brush(38, 38, 40),
         };
+        Canvas.SetZIndex(toolbar, 10);
         toolbar.Children.Add(UvButton("ボックス投影", () =>
             UvEdit(obj => UvOps.BoxProject(obj))));
         toolbar.Children.Add(UvButton("平面投影 (上)", () =>
@@ -151,8 +153,12 @@ public sealed partial class MainWindow
         _uvCanvas.PointerMoved += OnUvPointerMoved;
         _uvCanvas.PointerReleased += OnUvPointerReleased;
         _uvCanvas.PointerWheelChanged += OnUvPointerWheel;
-        _uvCanvas.SizeChanged += (_, _) =>
+        _uvCanvas.SizeChanged += (_, args) =>
         {
+            _uvCanvas.Clip = new RectangleGeometry
+            {
+                Rect = new Rect(0, 0, args.NewSize.Width, args.NewSize.Height),
+            };
             if (!_uvFitted) FitUvView();
         };
         Grid.SetRow(_uvCanvas, 1);
@@ -163,8 +169,14 @@ public sealed partial class MainWindow
             FontSize = 11,
             Padding = new Thickness(8, 4, 8, 6),
         };
-        Grid.SetRow(_uvStatus, 2);
-        root.Children.Add(_uvStatus);
+        var statusBar = new Border
+        {
+            Background = Brush(38, 38, 40),
+            Child = _uvStatus,
+        };
+        Canvas.SetZIndex(statusBar, 10);
+        Grid.SetRow(statusBar, 2);
+        root.Children.Add(statusBar);
 
         _uvWindow = new Window
         {
