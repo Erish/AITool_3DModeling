@@ -82,6 +82,8 @@ public sealed partial class MainWindow : Window
     private readonly List<(int A, int B)> _bevelEdges = new();
     private float _bevelDragWidth = 0.05f;
     private TextBlock? _toolSettingsLabel;
+    private StackPanel? _transformSettingsPanel;
+    private StackPanel? _bevelSettingsPanel;
     private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();
     private bool _showGrid = true;
     private bool _backfaceCulling;
@@ -602,7 +604,14 @@ public sealed partial class MainWindow : Window
         };
         panel.Children.Add(_toolSettingsLabel);
 
-        panel.Children.Add(new TextBlock
+        // Only the selected tool's settings are shown. Bevel is a
+        // mesh-edit operation but is treated like a tool here.
+        _transformSettingsPanel = new StackPanel { Spacing = 4 };
+        _bevelSettingsPanel = new StackPanel { Spacing = 4 };
+        _transformSettingsPanel.Children.Add(_transformSettingsPanel);
+        _transformSettingsPanel.Children.Add(_bevelSettingsPanel);
+
+        _transformSettingsPanel.Children.Add(new TextBlock
         {
             Text = "軸制限",
             FontSize = 12,
@@ -637,9 +646,9 @@ public sealed partial class MainWindow : Window
             _axisButtons[axis] = button;
             axisRow.Children.Add(button);
         }
-        panel.Children.Add(axisRow);
+        _transformSettingsPanel.Children.Add(axisRow);
 
-        panel.Children.Add(new TextBlock
+        _transformSettingsPanel.Children.Add(new TextBlock
         {
             Text = "スナップ",
             FontSize = 12,
@@ -652,15 +661,15 @@ public sealed partial class MainWindow : Window
             MinWidth = 0,
         };
         snapToggle.Toggled += (_, _) => _snapEnabled = snapToggle.IsOn;
-        panel.Children.Add(snapToggle);
-        panel.Children.Add(SnapRow("移動 (m)", _snapMove,
+        _transformSettingsPanel.Children.Add(snapToggle);
+        _transformSettingsPanel.Children.Add(SnapRow("移動 (m)", _snapMove,
             v => _snapMove = v));
-        panel.Children.Add(SnapRow("回転 (°)", _snapRotate,
+        _transformSettingsPanel.Children.Add(SnapRow("回転 (°)", _snapRotate,
             v => _snapRotate = v));
-        panel.Children.Add(SnapRow("スケール", _snapScale,
+        _transformSettingsPanel.Children.Add(SnapRow("スケール", _snapScale,
             v => _snapScale = v));
 
-        panel.Children.Add(new TextBlock
+        _transformSettingsPanel.Children.Add(new TextBlock
         {
             Text = "ピボット",
             FontSize = 12,
@@ -695,10 +704,10 @@ public sealed partial class MainWindow : Window
             pivotOrigin.IsChecked = true;
             RenderViewport();
         };
-        panel.Children.Add(pivotCenter);
-        panel.Children.Add(pivotOrigin);
+        _transformSettingsPanel.Children.Add(pivotCenter);
+        _transformSettingsPanel.Children.Add(pivotOrigin);
 
-        panel.Children.Add(new TextBlock
+        _transformSettingsPanel.Children.Add(new TextBlock
         {
             Text = "ハンドルサイズ",
             FontSize = 12,
@@ -716,15 +725,15 @@ public sealed partial class MainWindow : Window
             _gizmoScale = (float)e.NewValue;
             RenderViewport();
         };
-        panel.Children.Add(gizmoSlider);
+        _transformSettingsPanel.Children.Add(gizmoSlider);
 
-        panel.Children.Add(new TextBlock
+        _bevelSettingsPanel.Children.Add(new TextBlock
         {
             Text = "ベベル",
             FontSize = 12,
             Margin = new Thickness(0, 8, 0, 0),
         });
-        panel.Children.Add(SnapRow("幅 (m)", _bevelWidth,
+        _bevelSettingsPanel.Children.Add(SnapRow("幅 (m)", _bevelWidth,
             v => _bevelWidth = Math.Clamp(v, 0.001f, 10f)));
         var segmentRow = new StackPanel
         {
@@ -756,8 +765,8 @@ public sealed partial class MainWindow : Window
                     (int)Math.Round(e.NewValue), 1, 16);
         };
         segmentRow.Children.Add(segmentBox);
-        panel.Children.Add(segmentRow);
-        panel.Children.Add(new TextBlock
+        _bevelSettingsPanel.Children.Add(segmentRow);
+        _bevelSettingsPanel.Children.Add(new TextBlock
         {
             Text = "プロファイル (0=平面, 1=円弧)",
             FontSize = 11,
@@ -771,7 +780,7 @@ public sealed partial class MainWindow : Window
         };
         profileSlider.ValueChanged += (_, e) =>
             _bevelProfile = (float)e.NewValue;
-        panel.Children.Add(profileSlider);
+        _bevelSettingsPanel.Children.Add(profileSlider);
         var bevelButton = new Button
         {
             Content = "ベベルを開始",
@@ -779,7 +788,7 @@ public sealed partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         bevelButton.Click += (_, _) => BevelActive();
-        panel.Children.Add(bevelButton);
+        _bevelSettingsPanel.Children.Add(bevelButton);
 
         return new Border
         {
@@ -833,7 +842,7 @@ public sealed partial class MainWindow : Window
     {
         if (_toolSettingsLabel != null)
         {
-            _toolSettingsLabel.Text = _tool switch
+            _toolSettingsLabel.Text = _bevelMode ? "ベベル" : _tool switch
             {
                 Tool.Select => "選択 Q",
                 Tool.Move => "移動 W",
@@ -841,6 +850,13 @@ public sealed partial class MainWindow : Window
                 _ => "スケール R",
             };
         }
+        if (_transformSettingsPanel != null)
+            _transformSettingsPanel.Visibility =
+                !_bevelMode && _tool != Tool.Select
+                    ? Visibility.Visible : Visibility.Collapsed;
+        if (_bevelSettingsPanel != null)
+            _bevelSettingsPanel.Visibility = _bevelMode
+                ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (axis, button) in _axisButtons)
             button.IsChecked = axis == _axisConstraint;
     }
