@@ -1311,9 +1311,13 @@ public sealed partial class MainWindow
         {
             var startDistance = Distance(_dragStart, centerPoint);
             var currentDistance = Distance(point, centerPoint);
-            // Dragging outward from the origin grows, inward shrinks.
+            // Measured from the handle origin: the ratio of the cursor's
+            // distance from the origin, with a reference radius so that
+            // grabbing the origin itself does not jump.
+            const double referenceRadius = 60;
             return (float)Math.Clamp(
-                1 + (currentDistance - startDistance) / 100.0, 0.01, 100);
+                (currentDistance + referenceRadius) /
+                (startDistance + referenceRadius), 0.01, 100);
         }
 
         var axisEnd = _dragCenter + AxisVector(_dragAxis) * GizmoLength(cam);
@@ -1462,39 +1466,40 @@ public sealed partial class MainWindow
         return new Vector3(x * toDegrees, y * toDegrees, z * toDegrees);
     }
 
+    /// <summary>
+    /// Scales around the handle origin (_dragCenter): object positions and
+    /// component vertices move away from / toward the handle origin, not
+    /// the object's own pivot.
+    /// </summary>
     private void ApplyScale(float factor)
     {
+        var factors = _dragAxis switch
+        {
+            Axis.X => new Vector3(factor, 1, 1),
+            Axis.Y => new Vector3(1, factor, 1),
+            Axis.Z => new Vector3(1, 1, factor),
+            _ => new Vector3(factor, factor, factor),
+        };
+
         if (_mode == ComponentMode.Object)
         {
             foreach (var obj in SelectedObjects)
             {
                 if (!_dragObjectStart.TryGetValue(obj.Id, out var start)) continue;
-                var scale = start.Scale;
-                switch (_dragAxis)
-                {
-                    case Axis.X: scale.X *= factor; break;
-                    case Axis.Y: scale.Y *= factor; break;
-                    case Axis.Z: scale.Z *= factor; break;
-                    default: scale *= factor; break;
-                }
-                obj.Scale = scale;
+                obj.Scale = start.Scale * factors;
+                var offset = start.Position - _dragCenter;
+                obj.Position = _dragCenter + offset * factors;
             }
         }
         else if (ActiveObject is { } active)
         {
-            var centerLocal = WorldToLocalPoint(active, _dragCenter);
             foreach (var i in SelectedComponentVertices())
             {
                 if (i >= _dragVertexStart.Count) continue;
-                var offset = _dragVertexStart[i] - centerLocal;
-                offset = _dragAxis switch
-                {
-                    Axis.X => new Vector3(offset.X * factor, offset.Y, offset.Z),
-                    Axis.Y => new Vector3(offset.X, offset.Y * factor, offset.Z),
-                    Axis.Z => new Vector3(offset.X, offset.Y, offset.Z * factor),
-                    _ => offset * factor,
-                };
-                active.Vertices[i] = centerLocal + offset;
+                var worldStart = active.TransformPoint(_dragVertexStart[i]);
+                var worldScaled = _dragCenter
+                    + (worldStart - _dragCenter) * factors;
+                active.Vertices[i] = WorldToLocalPoint(active, worldScaled);
             }
         }
     }
