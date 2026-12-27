@@ -109,6 +109,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<ViewKind, ViewPane> _panes = new();
 
     private ListView _outliner = null!;
+    private string? _outlinerStructureSignature;
+    private string? _historySignature;
     private TextBlock _statusText = null!;
     private TextBlock _statsText = null!;
     private TextBlock _propertiesHeader = null!;
@@ -975,6 +977,9 @@ public sealed partial class MainWindow : Window
         if (_historyList == null) return;
         var entries = _history.Entries;
         var current = _history.CurrentIndex;
+        var signature = current + "|" + string.Join(";", entries);
+        if (signature == _historySignature) return;
+        _historySignature = signature;
         _historyList.Items.Clear();
         for (var i = 0; i < entries.Count; i++)
         {
@@ -1335,9 +1340,32 @@ public sealed partial class MainWindow : Window
 
     private void RefreshOutliner()
     {
+        // Rebuild rows only when the object structure changes (add /
+        // remove / rename / counts / visible / locked). A plain
+        // viewport click changes selection only, so sync that in
+        // place instead of regenerating the whole outliner.
+        var signature = string.Join(";", _scene.Objects.Select(o =>
+            $"{o.Id}|{o.Name}|{o.Vertices.Count}|{o.Faces.Count}|" +
+            $"{o.Visible}|{o.Locked}"));
         _refreshingPanel = true;
         try
         {
+            if (signature == _outlinerStructureSignature &&
+                _outliner.Items.Count == _scene.Objects.Count)
+            {
+                foreach (var item in _outliner.Items.OfType<ListViewItem>())
+                {
+                    var selected = item.Tag is Guid id &&
+                        _selectedObjects.Contains(id);
+                    var isSelected = _outliner.SelectedItems.Contains(item);
+                    if (selected && !isSelected)
+                        _outliner.SelectedItems.Add(item);
+                    else if (!selected && isSelected)
+                        _outliner.SelectedItems.Remove(item);
+                }
+                return;
+            }
+            _outlinerStructureSignature = signature;
             _outliner.Items.Clear();
             foreach (var obj in _scene.Objects)
             {
