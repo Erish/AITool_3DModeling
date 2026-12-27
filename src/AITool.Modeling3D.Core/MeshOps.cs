@@ -295,7 +295,6 @@ public static class MeshOps
                 if (!cutsByFace.TryGetValue(fi, out var cuts))
                     cutsByFace[fi] = cuts = new List<(int, int)>();
                 cuts.Add((p, q));
-                created.Add(NormalizeEdge(p, q));
                 if (!allBoundaryPoints.Contains((v0, prev, p, t)))
                     allBoundaryPoints.Add((v0, prev, p, t));
                 if (!allBoundaryPoints.Contains((v1, next, q, t)))
@@ -330,9 +329,13 @@ public static class MeshOps
                 .Select(i => NormalizeEdge(originalFaces[fi][i],
                     originalFaces[fi][(i + 1) % originalFaces[fi].Length]))
                 .ToHashSet();
-            var pieces = SubdivideFace(mesh, originalFaces[fi],
+            var (pieces, cutSegments) = SubdivideFace(mesh,
+                originalFaces[fi],
                 allBoundaryPoints.Where(bp => faceEdges.Contains(
                     NormalizeEdge(bp.From, bp.To))).ToList(), cuts);
+            // Generated edges end at intersection vertices: report the
+            // actual split segments, not the full crossing cuts.
+            created.AddRange(cutSegments);
             if (pieces.Count == 0) continue;
             mesh.Faces[fi] = pieces[0];
             for (var i = 1; i < pieces.Count; i++)
@@ -369,7 +372,8 @@ public static class MeshOps
     /// (boundary + cuts, split at intersections) and extracts the
     /// interior faces by half-edge traversal.
     /// </summary>
-    private static List<int[]> SubdivideFace(MeshObject mesh, int[] face,
+    private static (List<int[]> Pieces, List<(int A, int B)> CutSegments)
+        SubdivideFace(MeshObject mesh, int[] face,
         List<(int From, int To, int Point, float T)> boundaryPoints,
         List<(int P, int Q)> cuts)
     {
@@ -382,7 +386,8 @@ public static class MeshOps
             var b = mesh.Vertices[face[(i + 1) % face.Length]];
             normal += Vector3.Cross(a, b);
         }
-        if (normal.LengthSquared() < 1e-12f) return new List<int[]>();
+        if (normal.LengthSquared() < 1e-12f)
+            return (new List<int[]>(), new List<(int, int)>());
         normal = Vector3.Normalize(normal);
         var axisU = Vector3.Normalize(
             mesh.Vertices[face[1]] - origin);
@@ -495,7 +500,8 @@ public static class MeshOps
                 if (area > 1e-9) pieces.Add(cycle.ToArray());
             }
         }
-        return pieces;
+        return (pieces, cutSegments
+            .Select(c => NormalizeEdge(c.P, c.Q)).Distinct().ToList());
     }
 
     private static bool SegmentIntersection(Vector2 a, Vector2 b,
@@ -657,6 +663,86 @@ public static class MeshOps
             segments.Add((v0 + (prev - v0) * t, v1 + (next - v1) * t));
         }
         return segments;
+    }
+
+    /// <summary>
+    /// Preview segments for several offset edges at once; where
+    /// generated edges cross inside a face they are split at the
+    /// intersection point, matching the confirmed result.
+    /// </summary>
+    public static List<(Vector3 A, Vector3 B)> EdgeOffsetPreviewMulti(
+        MeshObject mesh, IReadOnlyCollection<(int A, int B)> edges,
+        float amount)
+    {
+        var t = Math.Clamp(amount, 0.01f, 0.49f);
+        var selected = edges.Select(e => NormalizeEdge(e.A, e.B))
+            .ToHashSet();
+        var result = new List<(Vector3, Vector3)>();
+        foreach (var face in mesh.Faces)
+        {
+            if (face.Length < 4) continue;
+            var n = face.Length;
+            var segments = new List<(Vector3, Vector3)>();
+            for (var i = 0; i < n; i++)
+            {
+                if (!selected.Contains(NormalizeEdge(face[i],
+                        face[(i + 1) % n])))
+                    continue;
+                var v0 = mesh.Vertices[face[i]];
+                var v1 = mesh.Vertices[face[(i + 1) % n]];
+                var next = mesh.Vertices[face[(i + 2) % n]];
+                var prev = mesh.Vertices[face[(i - 1 + n) % n]];
+                segments.Add((v0 + (prev - v0) * t,
+                    v1 + (next - v1) * t));
+            }
+            // Split crossing segments at their intersection.
+            for (var i = 0; i < segments.Count; i++)
+            {
+                for (var j = i + 1; j < segments.Count; j++)
+                {
+                    var (a, b) = segments[i];
+                    var (c, d) = segments[j];
+                    if (!SegmentIntersection3D(a, b, c, d, out var hit))
+                        continue;
+                    segments[i] = (a, hit);
+                    segments.Add((hit, b));
+                    segments[j] = (c, hit);
+                    segments.Add((hit, d));
+                }
+            }
+            result.AddRange(segments);
+        }
+        return result;
+    }
+
+    private static bool SegmentIntersection3D(Vector3 a, Vector3 b,
+        Vector3 c, Vector3 d, out Vector3 hit)
+    {
+        hit = Vector3.Zero;
+        var r = b - a;
+        var s = d - c;
+        var normal = Vector3.Cross(r, s);
+        if (normal.LengthSquared() < 1e-12f) return false;
+        // Project onto the plane perpendicular to the dominant axis.
+        var drop = Math.Abs(normal.X) >= Math.Abs(normal.Y) &&
+                   Math.Abs(normal.X) >= Math.Abs(normal.Z) ? 0
+            : Math.Abs(normal.Y) >= Math.Abs(normal.Z) ? 1 : 2;
+        Vector2 P(Vector3 v) => drop switch
+        {
+            0 => new Vector2(v.Y, v.Z),
+            1 => new Vector2(v.X, v.Z),
+            _ => new Vector2(v.X, v.Y),
+        };
+        if (!SegmentIntersection(P(a), P(b), P(c), P(d), out var hit2))
+            return false;
+        var lengthSq = r.LengthSquared();
+        var t = lengthSq < 1e-12f ? 0
+            : Vector3.Dot(new Vector3(
+                  drop == 0 ? a.X : hit2.X,
+                  drop == 1 ? a.Y : drop == 0 ? hit2.X : hit2.Y,
+                  drop == 2 ? a.Z : hit2.Y) - a, r) / lengthSq;
+        hit = a + r * Math.Clamp(t, 0f, 1f);
+        return true;
     }
 
     private static List<(int A, int B)> SplitStrip(MeshObject mesh,

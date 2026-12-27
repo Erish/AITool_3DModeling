@@ -678,9 +678,9 @@ public sealed partial class MainWindow
             ActiveObject is { } offsetObject)
         {
             var previewColor = new Rgb(1, 0.55, 0.1).ToVector4();
-            foreach (var (a, b) in _edgeOffsetEdges.SelectMany(edge =>
-                         MeshOps.EdgeOffsetPreview(
-                             offsetObject, edge, _edgeOffsetAmount)))
+            foreach (var (a, b) in MeshOps.EdgeOffsetPreviewMulti(
+                         offsetObject, _edgeOffsetEdges,
+                         _edgeOffsetAmount))
             {
                 AddOverlayLine(overlayLines, cam,
                     offsetObject.TransformPoint(a),
