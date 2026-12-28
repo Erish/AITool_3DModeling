@@ -576,6 +576,34 @@ public sealed partial class MainWindow : Window
             "M8,4 A4,4 0 1 0 8,12 A4,4 0 1 0 8,4 Z " +
             "M7.3,0 L8.7,0 L8.7,16 L7.3,16 Z M0,7.3 L16,7.3 L16,8.7 " +
             "L0,8.7 Z";
+        // Primitives
+        public const string Cube = ModeObject;
+        public const string Plane =
+            "M8,2 L15,6 L8,10 L1,6 Z M8,10 L15,6 L15,8.5 L8,12.5 L1,8.5 L1,6 Z";
+        public const string Sphere =
+            "F0 M8,1 A7,7 0 1 1 8,15 A7,7 0 1 1 8,1 Z " +
+            "M8,3 A5,5 0 1 0 8,13 A5,5 0 1 0 8,3 Z " +
+            "M1.5,7 L14.5,7 L14.5,9 L1.5,9 Z";
+        public const string Cylinder =
+            "F0 M3,3 A5,2 0 1 1 13,3 A5,2 0 1 1 3,3 Z " +
+            "M3,3 L3,13 A5,2 0 0 0 13,13 L13,3 L11.5,3 L11.5,12 " +
+            "A3.5,1.3 0 0 1 4.5,12 L4.5,3 Z";
+        public const string Cone =
+            "M8,1 L13.5,12.5 A5.5,2 0 0 1 2.5,12.5 Z " +
+            "M8,1 L10.5,12.8 A3,1.2 0 0 1 5.5,12.8 Z";
+        public const string Torus =
+            "F0 M8,1.5 A6.5,6.5 0 1 1 8,14.5 A6.5,6.5 0 1 1 8,1.5 Z " +
+            "M8,5.5 A2.5,2.5 0 1 0 8,10.5 A2.5,2.5 0 1 0 8,5.5 Z";
+        public const string Capsule =
+            "F0 M5.5,1 L10.5,1 A4.5,4.5 0 0 1 15,5.5 L15,10.5 " +
+            "A4.5,4.5 0 0 1 10.5,15 L5.5,15 A4.5,4.5 0 0 1 1,10.5 " +
+            "L1,5.5 A4.5,4.5 0 0 1 5.5,1 Z " +
+            "M5.5,3 L5.5,13 L10.5,13 L10.5,3 Z";
+        public const string Pyramid =
+            "M8,1 L15,13 L1,13 Z M8,1 L11,13 L5,13 Z";
+        public const string Folder =
+            "M1,3 L6,3 L8,5 L15,5 L15,13 L1,13 Z " +
+            "M1,7 L15,7 L13.5,13 L2.5,13 Z";
         public const string Duplicate =
             "F0 M5,1 L15,1 L15,11 L5,11 Z M7,3 L7,9 L13,9 L13,3 Z " +
             "M1,5 L11,5 L11,15 L1,15 Z";
@@ -710,11 +738,11 @@ public sealed partial class MainWindow : Window
 
         // 作成 page: same primitives as the top viewport create menu.
         var createPage = new StackPanel { Spacing = 4 };
-        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        foreach (var (label, baseName, factory, icon) in PrimitiveFactories())
         {
             var button = new Button
             {
-                Content = label,
+                Content = IconLabel(icon, label),
                 FontSize = 12,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
@@ -1237,9 +1265,14 @@ public sealed partial class MainWindow : Window
 
         var createButton = MenuButton("作成");
         var createFlyout = new MenuFlyout();
-        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        foreach (var (label, baseName, factory, icon) in PrimitiveFactories())
         {
-            var item = new MenuFlyoutItem { Text = label, FontSize = 12 };
+            var item = new MenuFlyoutItem
+            {
+                Text = label,
+                FontSize = 12,
+                Icon = MenuIcon(icon),
+            };
             var captured = factory;
             var capturedName = baseName;
             item.Click += (_, _) => AddPrimitive(capturedName, captured);
@@ -1511,19 +1544,35 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static (string Label, string BaseName, Func<string, MeshObject> Factory)[]
+    private static (string Label, string BaseName,
+        Func<string, MeshObject> Factory, string Icon)[]
         PrimitiveFactories() =>
-        new (string, string, Func<string, MeshObject>)[]
+        new (string, string, Func<string, MeshObject>, string)[]
         {
-            ("立方体", "Cube", name => Primitives.Cube(name)),
-            ("平面", "Plane", name => Primitives.Plane(name)),
-            ("球", "Sphere", name => Primitives.Sphere(name)),
-            ("円柱", "Cylinder", name => Primitives.Cylinder(name)),
-            ("円錐", "Cone", name => Primitives.Cone(name)),
-            ("トーラス", "Torus", name => Primitives.Torus(name)),
-            ("カプセル", "Capsule", name => Primitives.Capsule(name)),
-            ("ピラミッド", "Pyramid", name => Primitives.Pyramid(name)),
+            ("立方体", "Cube", name => Primitives.Cube(name), Icons.Cube),
+            ("平面", "Plane", name => Primitives.Plane(name), Icons.Plane),
+            ("球", "Sphere", name => Primitives.Sphere(name), Icons.Sphere),
+            ("円柱", "Cylinder", name => Primitives.Cylinder(name),
+                Icons.Cylinder),
+            ("円錐", "Cone", name => Primitives.Cone(name), Icons.Cone),
+            ("トーラス", "Torus", name => Primitives.Torus(name),
+                Icons.Torus),
+            ("カプセル", "Capsule", name => Primitives.Capsule(name),
+                Icons.Capsule),
+            ("ピラミッド", "Pyramid", name => Primitives.Pyramid(name),
+                Icons.Pyramid),
         };
+
+    /// <summary>Outliner icon guessed from the object name.</summary>
+    private static string ObjectIcon(string name)
+    {
+        foreach (var (_, baseName, _, icon) in PrimitiveFactories())
+            if (name.StartsWith(baseName, StringComparison.OrdinalIgnoreCase))
+                return icon;
+        if (name.StartsWith("Ground", StringComparison.OrdinalIgnoreCase))
+            return Icons.Plane;
+        return Icons.ModeObject;
+    }
 
     private Grid BuildSidePanel()
     {
@@ -1922,11 +1971,20 @@ public sealed partial class MainWindow : Window
                 row.ColumnDefinitions.Add(new ColumnDefinition
                     { Width = new GridLength(20) });
                 row.ColumnDefinitions.Add(new ColumnDefinition
+                    { Width = new GridLength(18) });
+                row.ColumnDefinitions.Add(new ColumnDefinition
                     { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition
                     { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition
                     { Width = GridLength.Auto });
+                var rowIcon = MenuIcon(obj != null
+                    ? ObjectIcon(obj.Name) : Icons.Folder);
+                rowIcon.Opacity = opacity;
+                rowIcon.Margin = new Thickness(depth * 14, 0, 0, 0);
+                rowIcon.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(rowIcon, 1);
+                row.Children.Add(rowIcon);
                 if (hasChildren && collapseKey != null)
                 {
                     var collapsed = query.Length == 0 &&
@@ -1964,9 +2022,8 @@ public sealed partial class MainWindow : Window
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     Opacity = opacity,
-                    Margin = new Thickness(depth * 14, 0, 0, 0),
                 };
-                Grid.SetColumn(name, 1);
+                Grid.SetColumn(name, 2);
                 row.Children.Add(name);
                 if (obj != null)
                 {
@@ -1981,7 +2038,7 @@ public sealed partial class MainWindow : Window
                             captured.Locked = !captured.Locked;
                             if (captured.Locked) ClearComponentSelection();
                         }));
-                    Grid.SetColumn(lockButton, 2);
+                    Grid.SetColumn(lockButton, 3);
                     row.Children.Add(lockButton);
                     var eyeButton = OutlinerIconButton(
                         obj.Visible ? "\uE890" : "\uE891",
@@ -1990,7 +2047,7 @@ public sealed partial class MainWindow : Window
                         Colors.White,
                         () => Execute(() =>
                             captured.Visible = !captured.Visible));
-                    Grid.SetColumn(eyeButton, 3);
+                    Grid.SetColumn(eyeButton, 4);
                     row.Children.Add(eyeButton);
                 }
                 var item = new ListViewItem

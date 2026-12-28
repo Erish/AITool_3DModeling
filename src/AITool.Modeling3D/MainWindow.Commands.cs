@@ -45,12 +45,14 @@ public sealed partial class MainWindow
         bar.Items.Add(edit);
 
         var create = new MenuBarItem { Title = "作成" };
-        foreach (var (label, baseName, factory) in PrimitiveFactories())
+        foreach (var (label, baseName, factory, icon) in PrimitiveFactories())
         {
             var capturedName = baseName;
             var capturedFactory = factory;
-            create.Items.Add(MenuItem(label,
-                () => AddPrimitive(capturedName, capturedFactory)));
+            var item = MenuItem(label,
+                () => AddPrimitive(capturedName, capturedFactory));
+            item.Icon = MenuIcon(icon);
+            create.Items.Add(item);
         }
         bar.Items.Add(create);
 
