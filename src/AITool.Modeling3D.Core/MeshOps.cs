@@ -76,6 +76,51 @@ public static class MeshOps
             : MergeCoincidentCreated(mesh, caps, startVertexCount);
     }
 
+    /// <summary>
+    /// Extrudes edges, creating one quad face per edge. Vertices
+    /// shared by several selected edges map to a single new
+    /// vertex, so generated faces share (merge) that vertex.
+    /// New vertices start on the originals, ready to be dragged.
+    /// Returns the new edges (the extruded copies).
+    /// </summary>
+    public static List<(int A, int B)> ExtrudeEdges(MeshObject mesh,
+        IReadOnlyCollection<(int A, int B)> edges)
+    {
+        var newVertex = new Dictionary<int, int>();
+        int Map(int v)
+        {
+            if (newVertex.TryGetValue(v, out var mapped)) return mapped;
+            mapped = mesh.Vertices.Count;
+            mesh.Vertices.Add(mesh.Vertices[v]);
+            if (mesh.Uvs.Count > v) mesh.Uvs.Add(mesh.Uvs[v]);
+            newVertex[v] = mapped;
+            return mapped;
+        }
+        var created = new List<(int A, int B)>();
+        foreach (var (a, b) in edges.Distinct())
+        {
+            if (a < 0 || b < 0 || a >= mesh.Vertices.Count ||
+                b >= mesh.Vertices.Count || a == b)
+                continue;
+            var na = Map(a);
+            var nb = Map(b);
+            // Orient like the adjacent face's directed edge so the
+            // new face's normal continues the surface.
+            var directed = (a, b);
+            foreach (var face in mesh.Faces)
+                for (var i = 0; i < face.Length; i++)
+                    if (face[i] == b &&
+                        face[(i + 1) % face.Length] == a)
+                        directed = (b, a);
+            var (from, to) = directed;
+            var nFrom = from == a ? na : nb;
+            var nTo = to == a ? na : nb;
+            mesh.Faces.Add(new[] { to, from, nFrom, nTo });
+            created.Add(NormalizeEdge(na, nb));
+        }
+        return created;
+    }
+
     private static (long, long, long) PositionKey(Vector3 v) =>
         ((long)Math.Round(v.X * 100000),
          (long)Math.Round(v.Y * 100000),

@@ -57,7 +57,7 @@ public sealed partial class MainWindow
         bar.Items.Add(create);
 
         var mesh = new MenuBarItem { Title = "メッシュ" };
-        mesh.Items.Add(MenuItem("押し出し (選択フェース)", StartExtrude));
+        mesh.Items.Add(MenuItem("押し出し (選択フェース/エッジ)", StartExtrude));
         mesh.Items.Add(MenuItem("エッジループ (選択エッジ)", EdgeLoopActive));
         mesh.Items.Add(MenuItem("エッジオフセット (選択エッジ)", EdgeOffsetActive));
         mesh.Items.Add(MenuItem("面を差し込む (I)", InsetActive));
@@ -289,17 +289,33 @@ public sealed partial class MainWindow
     private void StartExtrude()
     {
         if (_extrudeDragMode) return;
-        if (!EnsureFaceSelection()) return;
+        var edgeMode = _mode == ComponentMode.Edge &&
+            _selectedEdges.Count > 0;
+        if (!edgeMode && !EnsureFaceSelection()) return;
+        if (edgeMode && ActiveLocked()) return;
         if (ActiveObject is not { } obj) return;
         if (_tool == Tool.Select) SelectTool(Tool.Move);
         _extrudeSnapshot = _scene.Clone();
         _extrudeFacesBefore = new HashSet<int>(_selectedFaces);
+        _extrudeEdgesBefore =
+            new HashSet<(int A, int B)>(_selectedEdges);
+        _extrudeEdgesMode = edgeMode;
         _extrudeStartVertexCount = obj.Vertices.Count;
         Execute(() =>
         {
-            var caps = MeshOps.ExtrudeFaces(obj, _selectedFaces, 0f);
-            _selectedFaces.Clear();
-            foreach (var cap in caps) _selectedFaces.Add(cap);
+            if (edgeMode)
+            {
+                var created = MeshOps.ExtrudeEdges(obj,
+                    _selectedEdges.ToList());
+                _selectedEdges.Clear();
+                foreach (var edge in created) _selectedEdges.Add(edge);
+            }
+            else
+            {
+                var caps = MeshOps.ExtrudeFaces(obj, _selectedFaces, 0f);
+                _selectedFaces.Clear();
+                foreach (var cap in caps) _selectedFaces.Add(cap);
+            }
         });
         _extrudeDragMode = true;
         UpdateStatus(_tool switch
@@ -319,12 +335,32 @@ public sealed partial class MainWindow
         // degenerate/duplicate faces that creates.
         if (ActiveObject is { } obj)
         {
-            var caps = MeshOps.MergeCoincidentCreated(obj,
-                _selectedFaces.ToList(), _extrudeStartVertexCount);
-            _selectedFaces.Clear();
-            foreach (var cap in caps) _selectedFaces.Add(cap);
+            if (_extrudeEdgesMode)
+            {
+                var positions = _selectedEdges
+                    .Select(e => (obj.Vertices[e.A], obj.Vertices[e.B]))
+                    .ToList();
+                MeshOps.MergeCoincidentCreated(obj,
+                    new List<int>(), _extrudeStartVertexCount);
+                _selectedEdges.Clear();
+                foreach (var (pa, pb) in positions)
+                {
+                    var a = obj.Vertices.FindIndex(v => v == pa);
+                    var b = obj.Vertices.FindIndex(v => v == pb);
+                    if (a >= 0 && b >= 0 && a != b)
+                        _selectedEdges.Add(a < b ? (a, b) : (b, a));
+                }
+            }
+            else
+            {
+                var caps = MeshOps.MergeCoincidentCreated(obj,
+                    _selectedFaces.ToList(), _extrudeStartVertexCount);
+                _selectedFaces.Clear();
+                foreach (var cap in caps) _selectedFaces.Add(cap);
+            }
             RefreshAll();
         }
+        _extrudeEdgesMode = false;
         UpdateStatus("押し出しを確定しました。");
     }
 
@@ -335,6 +371,9 @@ public sealed partial class MainWindow
         _extrudeSnapshot = null;
         _selectedFaces.Clear();
         _selectedFaces.UnionWith(_extrudeFacesBefore);
+        _selectedEdges.Clear();
+        _selectedEdges.UnionWith(_extrudeEdgesBefore);
+        _extrudeEdgesMode = false;
         RefreshAll();
         UpdateStatus("押し出しをキャンセルしました。");
     }

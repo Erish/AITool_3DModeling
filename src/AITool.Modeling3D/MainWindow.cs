@@ -74,6 +74,8 @@ public sealed partial class MainWindow : Window
     private SceneDocument? _extrudeSnapshot;
     private HashSet<int> _extrudeFacesBefore = new();
     private int _extrudeStartVertexCount;
+    private HashSet<(int A, int B)> _extrudeEdgesBefore = new();
+    private bool _extrudeEdgesMode;
     private bool _edgeLoopMode;
     private (int A, int B)? _edgeLoopEdge;
     private float _edgeLoopFraction = 0.5f;
