@@ -1757,7 +1757,7 @@ public sealed partial class MainWindow
     {
         if (!_dragHistoryPushed && _dragSnapshot != null)
         {
-            _history.Push(_dragSnapshot, TransformHistoryLabel());
+            _history.Push(_dragSnapshot, TransformHistoryLabel(), _lastSelection);
             _dragHistoryPushed = true;
             _dirty = true;
         }
@@ -2801,10 +2801,11 @@ public sealed partial class MainWindow
 
     private void Undo()
     {
-        if (_history.Undo(_scene) is { } previous)
+        if (_history.TryUndo(_scene, CaptureSelection(),
+                out var previous, out var selection))
         {
             _scene = previous;
-            PruneSelection();
+            RestoreSelection(selection);
             _dirty = true;
             RefreshAll();
         }
@@ -2812,10 +2813,11 @@ public sealed partial class MainWindow
 
     private void Redo()
     {
-        if (_history.Redo(_scene) is { } next)
+        if (_history.TryRedo(_scene, CaptureSelection(),
+                out var next, out var selection))
         {
             _scene = next;
-            PruneSelection();
+            RestoreSelection(selection);
             _dirty = true;
             RefreshAll();
         }

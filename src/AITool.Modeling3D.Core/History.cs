@@ -6,10 +6,11 @@ namespace AITool.Modeling3D.Core;
 /// </summary>
 public sealed class History
 {
-    private readonly List<(SceneDocument Scene, string Label)> _undo = new();
-    private readonly List<(SceneDocument Scene, string Label)> _redo = new();
+    private readonly List<(SceneDocument Scene, string Label, object? State)> _undo = new();
+    private readonly List<(SceneDocument Scene, string Label, object? State)> _redo = new();
     private int _capacity;
     private string _currentLabel = "初期状態";
+    private object? _currentState;
 
     public History(int capacity = 60) => _capacity = Math.Max(1, capacity);
 
@@ -31,9 +32,11 @@ public sealed class History
     /// Records the state before a change. Call before mutating;
     /// <paramref name="label"/> names the action about to happen.
     /// </summary>
-    public void Push(SceneDocument current, string label = "操作")
+    public void Push(SceneDocument current, string label = "操作",
+        object? stateBefore = null)
     {
-        _undo.Add((current.Clone(), _currentLabel));
+        _undo.Add((current.Clone(), _currentLabel,
+            stateBefore ?? _currentState));
         if (_undo.Count > _capacity) _undo.RemoveAt(0);
         _currentLabel = label;
         _redo.Clear();
@@ -42,24 +45,39 @@ public sealed class History
     /// <summary>Renames the current state's label (after the action ran).</summary>
     public void RenameCurrent(string label) => _currentLabel = label;
 
-    public SceneDocument? Undo(SceneDocument current)
+    /// <summary>Records the opaque state (selection) of the current entry.</summary>
+    public void SetCurrentState(object? state) => _currentState = state;
+
+    public bool TryUndo(SceneDocument current, object? currentState,
+        out SceneDocument scene, out object? state)
     {
-        if (_undo.Count == 0) return null;
-        _redo.Add((current.Clone(), _currentLabel));
-        var (state, label) = _undo[^1];
+        scene = current;
+        state = currentState;
+        if (_undo.Count == 0) return false;
+        _redo.Add((current.Clone(), _currentLabel, currentState));
+        var entry = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
-        _currentLabel = label;
-        return state;
+        _currentLabel = entry.Label;
+        _currentState = entry.State;
+        scene = entry.Scene;
+        state = entry.State;
+        return true;
     }
 
-    public SceneDocument? Redo(SceneDocument current)
+    public bool TryRedo(SceneDocument current, object? currentState,
+        out SceneDocument scene, out object? state)
     {
-        if (_redo.Count == 0) return null;
-        _undo.Add((current.Clone(), _currentLabel));
-        var (state, label) = _redo[^1];
+        scene = current;
+        state = currentState;
+        if (_redo.Count == 0) return false;
+        _undo.Add((current.Clone(), _currentLabel, currentState));
+        var entry = _redo[^1];
         _redo.RemoveAt(_redo.Count - 1);
-        _currentLabel = label;
-        return state;
+        _currentLabel = entry.Label;
+        _currentState = entry.State;
+        scene = entry.Scene;
+        state = entry.State;
+        return true;
     }
 
     /// <summary>
@@ -75,20 +93,27 @@ public sealed class History
     public int CurrentIndex => _undo.Count;
 
     /// <summary>Jumps to the state at <paramref name="index"/> in Entries.</summary>
-    public SceneDocument? JumpTo(SceneDocument current, int index)
+    public bool TryJumpTo(SceneDocument current, object? currentState,
+        int index, out SceneDocument scene, out object? state)
     {
-        SceneDocument? state = null;
-        while (CurrentIndex > index && Undo(current) is { } undone)
+        scene = current;
+        state = currentState;
+        var moved = false;
+        while (CurrentIndex > index &&
+               TryUndo(scene, state, out var undone, out var undoneState))
         {
-            current = undone;
-            state = undone;
+            scene = undone;
+            state = undoneState;
+            moved = true;
         }
-        while (CurrentIndex < index && Redo(current) is { } redone)
+        while (CurrentIndex < index &&
+               TryRedo(scene, state, out var redone, out var redoneState))
         {
-            current = redone;
-            state = redone;
+            scene = redone;
+            state = redoneState;
+            moved = true;
         }
-        return state;
+        return moved;
     }
 
     public void Clear()
@@ -96,5 +121,6 @@ public sealed class History
         _undo.Clear();
         _redo.Clear();
         _currentLabel = "初期状態";
+        _currentState = null;
     }
 }

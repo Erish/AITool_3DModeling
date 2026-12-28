@@ -1680,10 +1680,11 @@ public sealed partial class MainWindow : Window
 
     private void JumpHistory(int index)
     {
-        if (_history.JumpTo(_scene, index) is { } state)
+        if (_history.TryJumpTo(_scene, CaptureSelection(), index,
+                out var state, out var selection))
         {
             _scene = state;
-            PruneSelection();
+            RestoreSelection(selection);
             _dirty = true;
             RefreshAll();
         }
@@ -1946,6 +1947,97 @@ public sealed partial class MainWindow : Window
 
     private string? _nextHistoryLabel;
 
+    private sealed record SelectionSnapshot(
+        ComponentMode Mode,
+        HashSet<Guid> Objects,
+        Guid? Active,
+        HashSet<int> Vertices,
+        HashSet<(int A, int B)> Edges,
+        HashSet<int> Faces)
+    {
+        public bool SameAs(SelectionSnapshot other) =>
+            Mode == other.Mode && Active == other.Active &&
+            Objects.SetEquals(other.Objects) &&
+            Vertices.SetEquals(other.Vertices) &&
+            Edges.SetEquals(other.Edges) &&
+            Faces.SetEquals(other.Faces);
+    }
+
+    private SelectionSnapshot? _lastSelection;
+    private bool _suppressSelectionHistory;
+
+    private SelectionSnapshot CaptureSelection() => new(
+        _mode,
+        new HashSet<Guid>(_selectedObjects),
+        _activeObjectId,
+        new HashSet<int>(_selectedVertices),
+        new HashSet<(int A, int B)>(_selectedEdges),
+        new HashSet<int>(_selectedFaces));
+
+    private void RestoreSelection(object? state)
+    {
+        if (state is not SelectionSnapshot snapshot)
+        {
+            PruneSelection();
+            _lastSelection = CaptureSelection();
+            return;
+        }
+        _mode = snapshot.Mode;
+        _selectedObjects.Clear();
+        foreach (var id in snapshot.Objects)
+            if (_scene.Find(id) != null) _selectedObjects.Add(id);
+        _activeObjectId = snapshot.Active is { } active &&
+            _scene.Find(active) != null ? active : null;
+        ClearComponentSelection();
+        if (ActiveObject is { } obj)
+        {
+            foreach (var v in snapshot.Vertices)
+                if (v >= 0 && v < obj.Vertices.Count)
+                    _selectedVertices.Add(v);
+            foreach (var e in snapshot.Edges)
+                if (e.A >= 0 && e.A < obj.Vertices.Count &&
+                    e.B >= 0 && e.B < obj.Vertices.Count)
+                    _selectedEdges.Add(e);
+            foreach (var f in snapshot.Faces)
+                if (f >= 0 && f < obj.Faces.Count)
+                    _selectedFaces.Add(f);
+        }
+        _lastSelection = CaptureSelection();
+    }
+
+    /// <summary>
+    /// Selection changes (object/vertex/edge/face, mode) become
+    /// history entries so they undo/redo like other operations.
+    /// Detected centrally on refresh; Execute/undo suppress it.
+    /// </summary>
+    private void RecordSelectionChangeIfNeeded()
+    {
+        var current = CaptureSelection();
+        if (_lastSelection == null)
+        {
+            _lastSelection = current;
+            _history.SetCurrentState(current);
+            return;
+        }
+        if (_suppressSelectionHistory || current.SameAs(_lastSelection))
+        {
+            _lastSelection = current;
+            return;
+        }
+        var component = _mode switch
+        {
+            ComponentMode.Vertex => "頂点",
+            ComponentMode.Edge => "辺",
+            ComponentMode.Face => "面",
+            _ => "オブジェクト",
+        };
+        _history.Push(_scene,
+            $"{ActiveObject?.Name ?? "シーン"}:{component}を選択",
+            _lastSelection);
+        _history.SetCurrentState(current);
+        _lastSelection = current;
+    }
+
     /// <summary>
     /// Runs a mutating action inside the undo history. The history
     /// label is "オブジェクト名:操作"; "@" in the label is replaced
@@ -1956,8 +2048,12 @@ public sealed partial class MainWindow : Window
     {
         var effective = _nextHistoryLabel ?? label;
         _nextHistoryLabel = null;
-        _history.Push(_scene, effective);
-        action();
+        _history.Push(_scene, effective, _lastSelection);
+        _suppressSelectionHistory = true;
+        try { action(); }
+        finally { _suppressSelectionHistory = false; }
+        _lastSelection = CaptureSelection();
+        _history.SetCurrentState(_lastSelection);
         if (effective.Contains('@'))
             _history.RenameCurrent(effective.Replace("@",
                 ActiveObject?.Name ?? "シーン"));
@@ -1989,6 +2085,7 @@ public sealed partial class MainWindow : Window
 
     private void RefreshAll()
     {
+        RecordSelectionChangeIfNeeded();
         RefreshOutliner();
         RefreshHistory();
         RefreshProperties();

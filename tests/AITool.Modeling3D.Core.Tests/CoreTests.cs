@@ -112,14 +112,17 @@ public class CoreTests
         var scene = new SceneDocument();
         scene.Objects.Add(Primitives.Cube());
         var history = new History();
-        history.Push(scene);
+        history.Push(scene, "作成", "sel-before");
+        history.SetCurrentState("sel-after");
         scene.Objects.Add(Primitives.Sphere());
-        var undone = history.Undo(scene);
-        Assert.NotNull(undone);
-        Assert.Single(undone!.Objects);
-        var redone = history.Redo(undone);
-        Assert.NotNull(redone);
-        Assert.Equal(2, redone!.Objects.Count);
+        Assert.True(history.TryUndo(scene, "sel-after",
+            out var undone, out var undoneState));
+        Assert.Single(undone.Objects);
+        Assert.Equal("sel-before", undoneState);
+        Assert.True(history.TryRedo(undone, undoneState,
+            out var redone, out var redoneState));
+        Assert.Equal(2, redone.Objects.Count);
+        Assert.Equal("sel-after", redoneState);
     }
 
     [Fact]
