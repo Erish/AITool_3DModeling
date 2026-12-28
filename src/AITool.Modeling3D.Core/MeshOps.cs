@@ -25,15 +25,29 @@ public static class MeshOps
             var newVerts = new int[face.Length];
             for (var i = 0; i < face.Length; i++)
             {
-                newVerts[i] = mesh.Vertices.Count;
-                mesh.Vertices.Add(mesh.Vertices[face[i]] + offset);
-                if (mesh.Uvs.Count > face[i]) mesh.Uvs.Add(mesh.Uvs[face[i]]);
+                if (distance == 0)
+                {
+                    // Caps start on the originals and are dragged;
+                    // duplicates here are intentional.
+                    newVerts[i] = mesh.Vertices.Count;
+                    mesh.Vertices.Add(mesh.Vertices[face[i]]);
+                    if (mesh.Uvs.Count > face[i])
+                        mesh.Uvs.Add(mesh.Uvs[face[i]]);
+                }
+                else
+                {
+                    newVerts[i] = AddVertexReusing(mesh,
+                        mesh.Vertices[face[i]] + offset, face[i]);
+                }
             }
             // Side walls. Winding chosen so normals point away from the prism.
             for (var i = 0; i < face.Length; i++)
             {
                 var j = (i + 1) % face.Length;
-                mesh.Faces.Add(new[] { face[i], face[j], newVerts[j], newVerts[i] });
+                var wall = new[]
+                    { face[i], face[j], newVerts[j], newVerts[i] };
+                if (distance == 0) mesh.Faces.Add(wall);
+                else TryAddFace(mesh, wall);
             }
             mesh.Faces[faceIndex] = newVerts;
             caps.Add(faceIndex);
@@ -43,6 +57,46 @@ public static class MeshOps
         return distance == 0
             ? caps
             : MergeCoincidentCreated(mesh, caps, startVertexCount);
+    }
+
+    private static (long, long, long) PositionKey(Vector3 v) =>
+        ((long)Math.Round(v.X * 100000),
+         (long)Math.Round(v.Y * 100000),
+         (long)Math.Round(v.Z * 100000));
+
+    /// <summary>
+    /// Returns the existing vertex at the same coordinates when
+    /// one is already there, instead of creating a duplicate that
+    /// would need merging (and spawn unneeded faces) later.
+    /// </summary>
+    private static int AddVertexReusing(MeshObject mesh,
+        Vector3 point, int uvSource)
+    {
+        var key = PositionKey(point);
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+            if (PositionKey(mesh.Vertices[i]) == key) return i;
+        var index = mesh.Vertices.Count;
+        mesh.Vertices.Add(point);
+        if (mesh.Uvs.Count > uvSource)
+            mesh.Uvs.Add(mesh.Uvs[uvSource]);
+        return index;
+    }
+
+    /// <summary>
+    /// Adds a face only when it has at least 3 distinct vertices
+    /// and no existing face uses the same vertex set.
+    /// </summary>
+    private static bool TryAddFace(MeshObject mesh, int[] face)
+    {
+        var cleaned = face.Distinct().ToArray();
+        if (cleaned.Length < 3) return false;
+        var signature = string.Join(",", cleaned.OrderBy(v => v));
+        foreach (var existing in mesh.Faces)
+            if (string.Join(",", existing.Distinct()
+                    .OrderBy(v => v)) == signature)
+                return false;
+        mesh.Faces.Add(cleaned);
+        return true;
     }
 
     private sealed record StripFace(int FaceIndex, (int A, int B) Entry,
@@ -2224,19 +2278,15 @@ public static class MeshOps
                         newVerts[i] = face[i];
                         continue;
                     }
-                    newVerts[i] = mesh.Vertices.Count;
-                    mesh.Vertices.Add(points[i]);
-                    if (mesh.Uvs.Count > face[i])
-                        mesh.Uvs.Add(mesh.Uvs[face[i]]);
+                    newVerts[i] = AddVertexReusing(mesh,
+                        points[i], face[i]);
                 }
                 for (var i = 0; i < face.Length; i++)
                 {
                     var j = (i + 1) % face.Length;
                     if (IsMeshBoundary(face[i], face[j])) continue;
-                    var rim = new[]
-                        { face[i], face[j], newVerts[j], newVerts[i] }
-                        .Distinct().ToArray();
-                    if (rim.Length >= 3) mesh.Faces.Add(rim);
+                    TryAddFace(mesh, new[]
+                        { face[i], face[j], newVerts[j], newVerts[i] });
                 }
                 mesh.Faces[faceIndex] = newVerts;
                 inner.Add(faceIndex);
@@ -2282,11 +2332,8 @@ public static class MeshOps
         }
         var offsetVertex = new Dictionary<int, int>();
         foreach (var (vertex, entry) in offsetSum)
-        {
-            offsetVertex[vertex] = mesh.Vertices.Count;
-            mesh.Vertices.Add(entry.Sum / entry.Count);
-            if (mesh.Uvs.Count > vertex) mesh.Uvs.Add(mesh.Uvs[vertex]);
-        }
+            offsetVertex[vertex] = AddVertexReusing(mesh,
+                entry.Sum / entry.Count, vertex);
         var rimFaces = new List<int[]>();
         foreach (var faceIndex in selected)
         {
@@ -2310,7 +2357,7 @@ public static class MeshOps
                 .ToArray();
             inner.Add(faceIndex);
         }
-        mesh.Faces.AddRange(rimFaces);
+        foreach (var rim in rimFaces) TryAddFace(mesh, rim);
         return MergeCoincidentCreated(mesh, inner, startVertexCount);
     }
 
