@@ -1546,7 +1546,13 @@ public sealed partial class MainWindow
         else if (properties.IsMiddleButtonPressed) _dragKind = DragKind.Pan;
         else if (properties.IsLeftButtonPressed)
         {
-            if (_tool == Tool.Select)
+            // Transform tools: dragging a handle transforms; dragging
+            // anywhere else behaves like the select tool (box select,
+            // click selects). Extrude placement keeps transform drag.
+            var onHandle = _tool != Tool.Select &&
+                (PickGizmoAxis(view, point) != Axis.None ||
+                 (_tool == Tool.Scale && IsNearGizmoCenter(view, point)));
+            if (_tool == Tool.Select || (!onHandle && !_extrudeDragMode))
             {
                 _dragKind = DragKind.BoxSelect;
                 _boxStart = point;

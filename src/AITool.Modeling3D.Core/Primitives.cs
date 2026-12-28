@@ -86,7 +86,7 @@ public static class Primitives
             else if (j == rings - 1) mesh.Faces.Add(new[] { a, c, b });
             else mesh.Faces.Add(new[] { a, c, d, b });
         }
-        return mesh;
+        return WeldCoincident(mesh);
     }
 
     public static MeshObject Cylinder(string name = "Cylinder", float radius = 0.5f,
@@ -116,9 +116,10 @@ public static class Primitives
             var d = row + i + 1;
             mesh.Faces.Add(new[] { a, b, d, c });
         }
-        AddCap(mesh, radius, -h, segments, top: false);
-        AddCap(mesh, radius, h, segments, top: true);
-        return mesh;
+        // Caps share the side ring vertices so the mesh is connected.
+        AddCap(mesh, -h, segments, ringStart: 0, top: false);
+        AddCap(mesh, h, segments, ringStart: row, top: true);
+        return WeldCoincident(mesh);
     }
 
     public static MeshObject Cone(string name = "Cone", float radius = 0.5f,
@@ -139,8 +140,8 @@ public static class Primitives
         mesh.Uvs.Add(new Vector2(0.5f, 1));
         for (var i = 0; i < segments; i++)
             mesh.Faces.Add(new[] { i, i + 1, apex });
-        AddCap(mesh, radius, -h, segments, top: false);
-        return mesh;
+        AddCap(mesh, -h, segments, ringStart: 0, top: false);
+        return WeldCoincident(mesh);
     }
 
     public static MeshObject Torus(string name = "Torus", float majorRadius = 0.4f,
@@ -175,7 +176,7 @@ public static class Primitives
             var d = c + 1;
             mesh.Faces.Add(new[] { a, c, d, b });
         }
-        return mesh;
+        return WeldCoincident(mesh);
     }
 
     public static MeshObject Pyramid(string name = "Pyramid", float size = 1f, float height = 1f)
@@ -245,23 +246,63 @@ public static class Primitives
             else if (j == profile.Count - 2) mesh.Faces.Add(new[] { a, b, c });
             else mesh.Faces.Add(new[] { a, b, d, c });
         }
+        return WeldCoincident(mesh);
+    }
+
+    /// <summary>
+    /// Merges coincident vertices (lathe seams and poles) so the
+    /// primitive is one connected mesh; degenerate faces are dropped.
+    /// The first vertex's UV wins (per-vertex UVs cannot split seams).
+    /// </summary>
+    private static MeshObject WeldCoincident(MeshObject mesh)
+    {
+        var map = new Dictionary<(long, long, long), int>();
+        var remap = new int[mesh.Vertices.Count];
+        var vertices = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+        {
+            var v = mesh.Vertices[i];
+            var key = ((long)Math.Round(v.X * 100000),
+                (long)Math.Round(v.Y * 100000),
+                (long)Math.Round(v.Z * 100000));
+            if (map.TryGetValue(key, out var existing))
+            {
+                remap[i] = existing;
+            }
+            else
+            {
+                remap[i] = vertices.Count;
+                map[key] = vertices.Count;
+                vertices.Add(v);
+                uvs.Add(i < mesh.Uvs.Count ? mesh.Uvs[i] : Vector2.Zero);
+            }
+        }
+        var faces = new List<int[]>();
+        foreach (var face in mesh.Faces)
+        {
+            var mapped = face.Select(i => remap[i]).Distinct().ToArray();
+            if (mapped.Length >= 3) faces.Add(mapped);
+        }
+        mesh.Vertices.Clear();
+        mesh.Vertices.AddRange(vertices);
+        mesh.Uvs.Clear();
+        mesh.Uvs.AddRange(uvs);
+        mesh.Faces.Clear();
+        mesh.Faces.AddRange(faces);
         return mesh;
     }
 
-    private static void AddCap(MeshObject mesh, float radius, float y, int segments, bool top)
+    /// <summary>
+    /// Fan cap around an existing side ring (ringStart..ringStart+segments),
+    /// sharing those vertices so cap and side stay connected.
+    /// </summary>
+    private static void AddCap(MeshObject mesh, float y, int segments,
+        int ringStart, bool top)
     {
         var center = mesh.Vertices.Count;
         mesh.Vertices.Add(new Vector3(0, y, 0));
         mesh.Uvs.Add(new Vector2(0.5f, 0.5f));
-        var ringStart = mesh.Vertices.Count;
-        for (var i = 0; i <= segments; i++)
-        {
-            var theta = 2f * MathF.PI * i / segments;
-            mesh.Vertices.Add(new Vector3(
-                radius * MathF.Sin(theta), y, radius * MathF.Cos(theta)));
-            mesh.Uvs.Add(new Vector2(
-                0.5f + 0.5f * MathF.Sin(theta), 0.5f + 0.5f * MathF.Cos(theta)));
-        }
         for (var i = 0; i < segments; i++)
         {
             var a = ringStart + i;
