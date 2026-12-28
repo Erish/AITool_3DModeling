@@ -8,7 +8,8 @@ public static class MeshOps
     /// <summary>
     /// Extrudes the given faces along their normals by <paramref name="distance"/>
     /// meters (local space). Returns the indices of the new cap faces.
-    /// Adjacent selected faces are extruded independently (seams between them).
+    /// Side walls are created only on the selection boundary:
+    /// edges shared by two selected faces get no internal wall.
     /// </summary>
     public static List<int> ExtrudeFaces(MeshObject mesh, IReadOnlyCollection<int> faceIndices,
         float distance)
@@ -17,6 +18,19 @@ public static class MeshOps
         var startVertexCount = mesh.Vertices.Count;
         var selected = faceIndices.Where(i => i >= 0 && i < mesh.Faces.Count)
             .Distinct().OrderByDescending(i => i).ToList();
+        // Edges shared by two selected faces are internal to the
+        // extruded region; walls belong only on boundary edges.
+        var selectedEdgeUse = new Dictionary<(int, int), int>();
+        foreach (var faceIndex in selected)
+        {
+            var f = mesh.Faces[faceIndex];
+            for (var i = 0; i < f.Length; i++)
+            {
+                var edge = NormalizeEdge(f[i], f[(i + 1) % f.Length]);
+                selectedEdgeUse[edge] =
+                    selectedEdgeUse.GetValueOrDefault(edge) + 1;
+            }
+        }
         foreach (var faceIndex in selected)
         {
             var face = mesh.Faces[faceIndex];
@@ -44,6 +58,9 @@ public static class MeshOps
             for (var i = 0; i < face.Length; i++)
             {
                 var j = (i + 1) % face.Length;
+                if (selectedEdgeUse.GetValueOrDefault(
+                        NormalizeEdge(face[i], face[j])) > 1)
+                    continue;
                 var wall = new[]
                     { face[i], face[j], newVerts[j], newVerts[i] };
                 if (distance == 0) mesh.Faces.Add(wall);
@@ -2124,6 +2141,19 @@ public static class MeshOps
         var inner = new List<int>();
         var selected = faceIndices.Where(i => i >= 0 && i < mesh.Faces.Count)
             .Distinct().OrderByDescending(i => i).ToList();
+        // Edges shared by two selected faces are internal to the
+        // extruded region; walls belong only on boundary edges.
+        var selectedEdgeUse = new Dictionary<(int, int), int>();
+        foreach (var faceIndex in selected)
+        {
+            var f = mesh.Faces[faceIndex];
+            for (var i = 0; i < f.Length; i++)
+            {
+                var edge = NormalizeEdge(f[i], f[(i + 1) % f.Length]);
+                selectedEdgeUse[edge] =
+                    selectedEdgeUse.GetValueOrDefault(edge) + 1;
+            }
+        }
         foreach (var faceIndex in selected)
         {
             var face = mesh.Faces[faceIndex];
