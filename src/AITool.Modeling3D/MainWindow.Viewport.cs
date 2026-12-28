@@ -757,7 +757,8 @@ public sealed partial class MainWindow
                     faceIndex >= insetObject.Faces.Count)
                     continue;
                 var points = MeshOps.InsetFacePoints(insetObject,
-                    faceIndex, _insetThickness, _insetDepth);
+                    faceIndex, _insetOutset ? -_insetThickness : _insetThickness,
+                    _insetDepth);
                 for (var i = 0; i < points.Count; i++)
                 {
                     AddOverlayLine(overlayLines, cam,
@@ -1364,6 +1365,7 @@ public sealed partial class MainWindow
     private ViewKind _dragView = ViewKind.Perspective;
     private Point _dragStart;
     private Point _dragLast;
+    private Point _lastPointerPoint;
     private bool _dragMoved;
     private bool _dragShift;
     private SceneDocument? _dragSnapshot;
@@ -1636,6 +1638,8 @@ public sealed partial class MainWindow
     private void OnViewportPointerMoved(ViewKind view, PointerRoutedEventArgs e)
     {
         _hoverView = view;
+        _lastPointerPoint =
+            e.GetCurrentPoint(_panes[view].Overlay).Position;
         if (_dragKind == DragKind.None)
         {
             UpdatePaneBorders();
@@ -1646,16 +1650,13 @@ public sealed partial class MainWindow
                 var delta = (float)((point3.X - _insetStartPoint.X) -
                                     (point3.Y - _insetStartPoint.Y)) /
                             250f;
+                if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
+                    delta *= 0.1f;
                 if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
                     _insetDepth = Math.Clamp(delta, -2f, 2f);
                 else
-                    _insetThickness = Math.Clamp(0.05f + delta,
-                        0.001f, 2f);
-                UpdateStatus($"面を差し込む: 厚み " +
-                    $"{_insetThickness:0.###}m、深さ " +
-                    $"{_insetDepth:0.###}m、" +
-                    $"{(_insetIndividual ? "個別" : "領域")}" +
-                    "（クリックで確定、Escでキャンセル）");
+                    _insetThickness = Math.Clamp(delta, 0f, 2f);
+                UpdateInsetStatus();
                 RenderViewport();
             }
             if (_knifeMode)
@@ -2658,15 +2659,25 @@ public sealed partial class MainWindow
             case VirtualKey.J:
                 ConnectVerticesActive();
                 break;
+            case VirtualKey.I when _insetMode:
+                _insetIndividual = !_insetIndividual;
+                UpdateInsetStatus();
+                RenderViewport();
+                e.Handled = true;
+                break;
             case VirtualKey.I:
                 InsetActive();
                 e.Handled = true;
                 break;
+            case VirtualKey.O when _insetMode:
+                _insetOutset = !_insetOutset;
+                UpdateInsetStatus();
+                RenderViewport();
+                e.Handled = true;
+                break;
             case VirtualKey.B when _insetMode:
-                _insetIndividual = !_insetIndividual;
-                UpdateStatus($"面を差し込む: " +
-                    $"{(_insetIndividual ? "個別" : "領域")}" +
-                    "（クリックで確定、Escでキャンセル）");
+                _insetBoundary = !_insetBoundary;
+                UpdateInsetStatus();
                 RenderViewport();
                 e.Handled = true;
                 break;
@@ -2678,7 +2689,8 @@ public sealed partial class MainWindow
                 KnifeActive();
                 break;
             case VirtualKey.Enter:
-                if (_knifeMode) ConfirmKnife();
+                if (_insetMode) ConfirmInset();
+                else if (_knifeMode) ConfirmKnife();
                 break;
             case VirtualKey.W:
                 SelectTool(Tool.Move);

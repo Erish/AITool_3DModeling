@@ -82,9 +82,11 @@ public sealed partial class MainWindow : Window
     private bool _bevelMode;
     private bool _insetMode;
     private readonly List<int> _insetFaces = new();
-    private float _insetThickness = 0.05f;
+    private float _insetThickness;
     private float _insetDepth;
     private bool _insetIndividual;
+    private bool _insetOutset;
+    private bool _insetBoundary = true;
     private Point _insetStartPoint;
     private bool _knifeMode;
     private readonly List<Vector3> _knifePoints = new();

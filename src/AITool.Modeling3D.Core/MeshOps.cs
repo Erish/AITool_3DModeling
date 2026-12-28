@@ -2121,7 +2121,8 @@ public static class MeshOps
                   edge.Length();
             maxThickness = MathF.Min(maxThickness, distance);
         }
-        thickness = Math.Clamp(thickness, 0,
+        // Negative thickness is outset (border grows outward).
+        thickness = Math.Clamp(thickness, -2f,
             MathF.Max(0, maxThickness * 0.9f));
         // Offset each edge inward; inner vertex = intersection of
         // the two adjacent offset lines in the face plane.
@@ -2175,13 +2176,28 @@ public static class MeshOps
     /// </summary>
     public static List<int> InsetFacesBlender(MeshObject mesh,
         IReadOnlyCollection<int> faceIndices, float thickness,
-        float depth, bool individual)
+        float depth, bool individual, bool outset = false,
+        bool boundary = true)
     {
+        if (outset) thickness = -thickness;
+        // Mesh-boundary edges (used by a single face overall); with
+        // boundary=false they are not inset (Blender Boundary off).
+        var totalEdgeUse = new Dictionary<(int, int), int>();
+        foreach (var face in mesh.Faces)
+            for (var i = 0; i < face.Length; i++)
+            {
+                var edge = NormalizeEdge(face[i],
+                    face[(i + 1) % face.Length]);
+                totalEdgeUse[edge] =
+                    totalEdgeUse.GetValueOrDefault(edge) + 1;
+            }
+        bool IsMeshBoundary(int a, int b) => !boundary &&
+            totalEdgeUse.GetValueOrDefault(NormalizeEdge(a, b)) == 1;
         var selected = faceIndices
             .Where(i => i >= 0 && i < mesh.Faces.Count)
             .Distinct().ToList();
         var inner = new List<int>();
-        if (selected.Count == 0 || thickness <= 0 && depth == 0)
+        if (selected.Count == 0 || thickness == 0 && depth == 0)
             return inner;
         if (individual || selected.Count == 1)
         {
@@ -2194,6 +2210,14 @@ public static class MeshOps
                 var newVerts = new int[face.Length];
                 for (var i = 0; i < face.Length; i++)
                 {
+                    var prev = face[(i - 1 + face.Length) % face.Length];
+                    var next = face[(i + 1) % face.Length];
+                    if (IsMeshBoundary(prev, face[i]) &&
+                        IsMeshBoundary(face[i], next))
+                    {
+                        newVerts[i] = face[i];
+                        continue;
+                    }
                     newVerts[i] = mesh.Vertices.Count;
                     mesh.Vertices.Add(points[i]);
                     if (mesh.Uvs.Count > face[i])
@@ -2202,8 +2226,11 @@ public static class MeshOps
                 for (var i = 0; i < face.Length; i++)
                 {
                     var j = (i + 1) % face.Length;
-                    mesh.Faces.Add(new[]
-                        { face[i], face[j], newVerts[j], newVerts[i] });
+                    if (IsMeshBoundary(face[i], face[j])) continue;
+                    var rim = new[]
+                        { face[i], face[j], newVerts[j], newVerts[i] }
+                        .Distinct().ToArray();
+                    if (rim.Length >= 3) mesh.Faces.Add(rim);
                 }
                 mesh.Faces[faceIndex] = newVerts;
                 inner.Add(faceIndex);
@@ -2227,7 +2254,8 @@ public static class MeshOps
             }
         }
         bool IsBoundary(int a, int b) =>
-            edgeUse.GetValueOrDefault(NormalizeEdge(a, b)) == 1;
+            edgeUse.GetValueOrDefault(NormalizeEdge(a, b)) == 1 &&
+            !IsMeshBoundary(a, b);
         var offsetSum = new Dictionary<int, (Vector3 Sum, int Count)>();
         foreach (var faceIndex in selected)
         {

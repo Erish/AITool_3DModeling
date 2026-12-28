@@ -328,10 +328,11 @@ public sealed partial class MainWindow
     }
 
     /// <summary>
-    /// Blender-style inset faces: I / menu enters the mode, mouse
-    /// movement adjusts thickness, Ctrl+mouse movement adjusts
-    /// depth, B toggles individual/region, click confirms,
-    /// Esc/right-click cancels.
+    /// Blender Inset Faces modal: I / menu enters, mouse movement
+    /// adjusts thickness from 0, Ctrl+mouse adjusts depth,
+    /// Shift = precision, I toggles Individual, O toggles Outset,
+    /// B toggles Boundary, LMB/Enter confirms, RMB/Esc cancels.
+    /// Toggle states are kept for the next invocation like Blender.
     /// </summary>
     private void InsetActive()
     {
@@ -339,13 +340,21 @@ public sealed partial class MainWindow
         _insetMode = true;
         _insetFaces.Clear();
         _insetFaces.AddRange(_selectedFaces);
+        _insetThickness = 0;
         _insetDepth = 0;
-        _insetStartPoint = _dragLast;
+        _insetStartPoint = _lastPointerPoint;
         RenderViewport();
-        UpdateStatus($"面を差し込む: マウス移動で厚み調整" +
-            $"（現在 {_insetThickness:0.###}m）、Ctrl+移動で深さ、" +
-            "Bで個別/領域切替、クリックで確定、Escでキャンセル。");
+        UpdateInsetStatus();
     }
+
+    private void UpdateInsetStatus() =>
+        UpdateStatus($"面を差し込む: 厚み {_insetThickness:0.###}m、" +
+            $"深さ {_insetDepth:0.###}m" +
+            $"{(_insetIndividual ? "、個別[I]" : "")}" +
+            $"{(_insetOutset ? "、外側[O]" : "")}" +
+            $"{(_insetBoundary ? "" : "、境界なし[B]")}" +
+            "（Ctrl:深さ Shift:微調整 I:個別 O:外側 B:境界 " +
+            "クリック/Enter:確定 Esc/右クリック:キャンセル）");
 
     private void ConfirmInset()
     {
@@ -361,16 +370,19 @@ public sealed partial class MainWindow
         var thickness = _insetThickness;
         var depth = _insetDepth;
         var individual = _insetIndividual;
+        var outset = _insetOutset;
+        var boundary = _insetBoundary;
         Execute(() =>
         {
             var inner = MeshOps.InsetFacesBlender(obj, faces,
-                thickness, depth, individual);
+                thickness, depth, individual, outset, boundary);
             _selectedFaces.Clear();
             foreach (var face in inner) _selectedFaces.Add(face);
         }, "@:面を差し込む");
         UpdateStatus($"面を差し込みました（厚み {thickness:0.###}m、" +
-            $"深さ {depth:0.###}m、" +
-            $"{(individual ? "個別" : "領域")}）。");
+            $"深さ {depth:0.###}m" +
+            $"{(individual ? "、個別" : "")}" +
+            $"{(outset ? "、外側" : "")}）。");
     }
 
     private void CancelInset()
