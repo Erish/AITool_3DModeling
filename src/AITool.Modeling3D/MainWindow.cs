@@ -96,6 +96,13 @@ public sealed partial class MainWindow : Window
     private TextBlock? _toolSettingsLabel;
     private StackPanel? _transformSettingsPanel;
     private StackPanel? _bevelSettingsPanel;
+    private StackPanel? _insetSettingsPanel;
+    private NumberBox? _insetThicknessBox;
+    private NumberBox? _insetDepthBox;
+    private ToggleButton? _insetIndividualButton;
+    private ToggleButton? _insetOutsetButton;
+    private ToggleButton? _insetBoundaryButton;
+    private bool _syncingInsetSettings;
     private readonly Dictionary<Axis, ToggleButton> _axisButtons = new();
     private bool _showGrid = true;
     private bool _backfaceCulling;
@@ -920,8 +927,10 @@ public sealed partial class MainWindow : Window
         // mesh-edit operation but is treated like a tool here.
         _transformSettingsPanel = new StackPanel { Spacing = 4 };
         _bevelSettingsPanel = new StackPanel { Spacing = 4 };
+        _insetSettingsPanel = new StackPanel { Spacing = 4 };
         panel.Children.Add(_transformSettingsPanel);
         panel.Children.Add(_bevelSettingsPanel);
+        panel.Children.Add(_insetSettingsPanel);
 
         _transformSettingsPanel.Children.Add(new TextBlock
         {
@@ -1094,6 +1103,116 @@ public sealed partial class MainWindow : Window
         profileSlider.ValueChanged += (_, e) =>
             _bevelProfile = (float)e.NewValue;
         _bevelSettingsPanel.Children.Add(profileSlider);
+        // Inset settings (shown while inset modal is active, like bevel).
+        _insetSettingsPanel.Children.Add(new TextBlock
+        {
+            Text = "面を差し込む",
+            FontSize = 12,
+            Margin = new Thickness(0, 8, 0, 0),
+        });
+        StackPanel InsetRow(string label, NumberBox box)
+        {
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+            };
+            row.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                Width = 62,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            HideClearButton(box);
+            row.Children.Add(box);
+            return row;
+        }
+        _insetThicknessBox = new NumberBox
+        {
+            Value = _insetThickness,
+            Minimum = 0,
+            Maximum = 2,
+            FontSize = 12,
+            Width = 72,
+            MinWidth = 0,
+            SpinButtonPlacementMode =
+                NumberBoxSpinButtonPlacementMode.Compact,
+        };
+        _insetThicknessBox.ValueChanged += (_, e) =>
+        {
+            if (_syncingInsetSettings || double.IsNaN(e.NewValue))
+                return;
+            _insetThickness = Math.Clamp((float)e.NewValue, 0f, 2f);
+            UpdateInsetStatus();
+            RenderViewport();
+        };
+        _insetSettingsPanel.Children.Add(
+            InsetRow("厚み (m)", _insetThicknessBox));
+        _insetDepthBox = new NumberBox
+        {
+            Value = _insetDepth,
+            Minimum = -2,
+            Maximum = 2,
+            FontSize = 12,
+            Width = 72,
+            MinWidth = 0,
+            SpinButtonPlacementMode =
+                NumberBoxSpinButtonPlacementMode.Compact,
+        };
+        _insetDepthBox.ValueChanged += (_, e) =>
+        {
+            if (_syncingInsetSettings || double.IsNaN(e.NewValue))
+                return;
+            _insetDepth = Math.Clamp((float)e.NewValue, -2f, 2f);
+            UpdateInsetStatus();
+            RenderViewport();
+        };
+        _insetSettingsPanel.Children.Add(
+            InsetRow("深さ (m)", _insetDepthBox));
+        ToggleButton InsetToggle(string label, Func<bool> get,
+            Action<bool> set)
+        {
+            var button = new ToggleButton
+            {
+                Content = label,
+                FontSize = 12,
+                IsChecked = get(),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+            };
+            button.Click += (_, _) =>
+            {
+                set(button.IsChecked == true);
+                UpdateInsetStatus();
+                RenderViewport();
+            };
+            _insetSettingsPanel.Children.Add(button);
+            return button;
+        }
+        _insetIndividualButton = InsetToggle("個別 (I)",
+            () => _insetIndividual, v => _insetIndividual = v);
+        _insetOutsetButton = InsetToggle("外側 (O)",
+            () => _insetOutset, v => _insetOutset = v);
+        _insetBoundaryButton = InsetToggle("境界 (B)",
+            () => _insetBoundary, v => _insetBoundary = v);
+        var insetConfirmButton = new Button
+        {
+            Content = "確定 (Enter)",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        insetConfirmButton.Click += (_, _) => ConfirmInset();
+        _insetSettingsPanel.Children.Add(insetConfirmButton);
+        var insetCancelButton = new Button
+        {
+            Content = "キャンセル (Esc)",
+            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        insetCancelButton.Click += (_, _) => CancelInset();
+        _insetSettingsPanel.Children.Add(insetCancelButton);
+
         var bevelButton = new Button
         {
             Content = "ベベルを開始",
@@ -1193,7 +1312,8 @@ public sealed partial class MainWindow : Window
     {
         if (_toolSettingsLabel != null)
         {
-            _toolSettingsLabel.Text = _bevelMode ? "ベベル" : _tool switch
+            _toolSettingsLabel.Text = _insetMode ? "インセット I"
+                : _bevelMode ? "ベベル" : _tool switch
             {
                 Tool.Select => "選択 Q",
                 Tool.Move => "移動 W",
@@ -1203,15 +1323,37 @@ public sealed partial class MainWindow : Window
         }
         if (_transformSettingsPanel != null)
             _transformSettingsPanel.Visibility =
-                !_toolSettingsCollapsed && !_bevelMode &&
+                !_toolSettingsCollapsed && !_bevelMode && !_insetMode &&
                 _tool != Tool.Select
                     ? Visibility.Visible : Visibility.Collapsed;
         if (_bevelSettingsPanel != null)
             _bevelSettingsPanel.Visibility =
-                !_toolSettingsCollapsed && _bevelMode
+                !_toolSettingsCollapsed && _bevelMode && !_insetMode
                     ? Visibility.Visible : Visibility.Collapsed;
+        if (_insetSettingsPanel != null)
+            _insetSettingsPanel.Visibility =
+                !_toolSettingsCollapsed && _insetMode
+                    ? Visibility.Visible : Visibility.Collapsed;
+        SyncInsetSettings();
         foreach (var (axis, button) in _axisButtons)
             button.IsChecked = axis == _axisConstraint;
+    }
+
+    /// <summary>Reflect inset modal state into the tool-settings panel.</summary>
+    private void SyncInsetSettings()
+    {
+        _syncingInsetSettings = true;
+        if (_insetThicknessBox != null)
+            _insetThicknessBox.Value = _insetThickness;
+        if (_insetDepthBox != null)
+            _insetDepthBox.Value = _insetDepth;
+        if (_insetIndividualButton != null)
+            _insetIndividualButton.IsChecked = _insetIndividual;
+        if (_insetOutsetButton != null)
+            _insetOutsetButton.IsChecked = _insetOutset;
+        if (_insetBoundaryButton != null)
+            _insetBoundaryButton.IsChecked = _insetBoundary;
+        _syncingInsetSettings = false;
     }
 
     private (string Label, Action Action, string Icon)[] MeshEditOperations() => new[]

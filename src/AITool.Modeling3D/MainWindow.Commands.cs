@@ -343,6 +343,7 @@ public sealed partial class MainWindow
         _insetThickness = 0;
         _insetDepth = 0;
         _insetStartPoint = _lastPointerPoint;
+        SyncToolSettings();
         RenderViewport();
         UpdateInsetStatus();
     }
@@ -359,6 +360,7 @@ public sealed partial class MainWindow
     private void ConfirmInset()
     {
         _insetMode = false;
+        SyncToolSettings();
         if (ActiveObject is not { } obj || _insetFaces.Count == 0)
         {
             _insetFaces.Clear();
@@ -388,6 +390,7 @@ public sealed partial class MainWindow
     private void CancelInset()
     {
         _insetMode = false;
+        SyncToolSettings();
         _insetFaces.Clear();
         RefreshAll();
         UpdateStatus("面の差し込みをキャンセルしました。");

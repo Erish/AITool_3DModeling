@@ -1656,6 +1656,7 @@ public sealed partial class MainWindow
                     _insetDepth = Math.Clamp(delta, -2f, 2f);
                 else
                     _insetThickness = Math.Clamp(delta, 0f, 2f);
+                SyncInsetSettings();
                 UpdateInsetStatus();
                 RenderViewport();
             }
@@ -2661,6 +2662,7 @@ public sealed partial class MainWindow
                 break;
             case VirtualKey.I when _insetMode:
                 _insetIndividual = !_insetIndividual;
+                SyncInsetSettings();
                 UpdateInsetStatus();
                 RenderViewport();
                 e.Handled = true;
@@ -2671,12 +2673,14 @@ public sealed partial class MainWindow
                 break;
             case VirtualKey.O when _insetMode:
                 _insetOutset = !_insetOutset;
+                SyncInsetSettings();
                 UpdateInsetStatus();
                 RenderViewport();
                 e.Handled = true;
                 break;
             case VirtualKey.B when _insetMode:
                 _insetBoundary = !_insetBoundary;
+                SyncInsetSettings();
                 UpdateInsetStatus();
                 RenderViewport();
                 e.Handled = true;
