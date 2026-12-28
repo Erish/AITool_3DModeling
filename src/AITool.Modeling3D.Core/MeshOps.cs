@@ -2196,6 +2196,7 @@ public static class MeshOps
         var selected = faceIndices
             .Where(i => i >= 0 && i < mesh.Faces.Count)
             .Distinct().ToList();
+        var startVertexCount = mesh.Vertices.Count;
         var inner = new List<int>();
         if (selected.Count == 0 || thickness == 0 && depth == 0)
             return inner;
@@ -2235,7 +2236,7 @@ public static class MeshOps
                 mesh.Faces[faceIndex] = newVerts;
                 inner.Add(faceIndex);
             }
-            return inner;
+            return CleanupInset(mesh, inner, startVertexCount);
         }
 
         // Region inset: boundary edges belong to exactly one
@@ -2305,7 +2306,92 @@ public static class MeshOps
             inner.Add(faceIndex);
         }
         mesh.Faces.AddRange(rimFaces);
-        return inner;
+        return CleanupInset(mesh, inner, startVertexCount);
+    }
+
+    /// <summary>
+    /// Merges inset-created vertices that land on the same
+    /// coordinates (each other or existing vertices), then drops
+    /// faces that became degenerate or duplicates so no unneeded
+    /// faces remain. Returns remapped inner face indices.
+    /// </summary>
+    private static List<int> CleanupInset(MeshObject mesh,
+        List<int> inner, int startVertexCount)
+    {
+        var innerFaces = inner
+            .Where(i => i >= 0 && i < mesh.Faces.Count)
+            .Select(i => mesh.Faces[i]).ToList();
+        (long, long, long) Key(Vector3 v) =>
+            ((long)Math.Round(v.X * 100000),
+             (long)Math.Round(v.Y * 100000),
+             (long)Math.Round(v.Z * 100000));
+        var byPosition = new Dictionary<(long, long, long), int>();
+        for (var i = 0; i < startVertexCount; i++)
+            byPosition.TryAdd(Key(mesh.Vertices[i]), i);
+        var remap = new int[mesh.Vertices.Count];
+        for (var i = 0; i < remap.Length; i++) remap[i] = i;
+        for (var i = startVertexCount; i < mesh.Vertices.Count; i++)
+        {
+            var key = Key(mesh.Vertices[i]);
+            if (byPosition.TryGetValue(key, out var existing))
+                remap[i] = existing;
+            else
+                byPosition[key] = i;
+        }
+        // Compact vertices, dropping merged-away and unused new ones.
+        var used = new HashSet<int>();
+        foreach (var face in mesh.Faces)
+            foreach (var v in face) used.Add(remap[v]);
+        var compact = new int[mesh.Vertices.Count];
+        var vertices = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        for (var i = 0; i < mesh.Vertices.Count; i++)
+        {
+            if (remap[i] != i || !used.Contains(i))
+            {
+                compact[i] = -1;
+                continue;
+            }
+            compact[i] = vertices.Count;
+            vertices.Add(mesh.Vertices[i]);
+            uvs.Add(i < mesh.Uvs.Count ? mesh.Uvs[i] : Vector2.Zero);
+        }
+        int Map(int v) => compact[remap[v]];
+        var faces = new List<int[]>();
+        var slots = new List<int>();
+        var seen = new HashSet<string>();
+        var keptInner = new List<int>();
+        for (var i = 0; i < mesh.Faces.Count; i++)
+        {
+            var mapped = mesh.Faces[i].Select(Map)
+                .Where(v => v >= 0).ToList();
+            // Remove consecutive duplicates (incl. wrap-around).
+            var cleaned = new List<int>();
+            foreach (var v in mapped)
+                if (cleaned.Count == 0 || cleaned[^1] != v)
+                    cleaned.Add(v);
+            if (cleaned.Count > 1 && cleaned[0] == cleaned[^1])
+                cleaned.RemoveAt(cleaned.Count - 1);
+            if (cleaned.Distinct().Count() < 3) continue;
+            var face = cleaned.ToArray();
+            var signature = string.Join(",",
+                face.OrderBy(v => v));
+            if (!seen.Add(signature)) continue;
+            if (innerFaces.Contains(mesh.Faces[i]))
+                keptInner.Add(faces.Count);
+            faces.Add(face);
+            slots.Add(i < mesh.FaceMaterialSlots.Count
+                ? mesh.FaceMaterialSlots[i] : 0);
+        }
+        mesh.Vertices.Clear();
+        mesh.Vertices.AddRange(vertices);
+        mesh.Uvs.Clear();
+        mesh.Uvs.AddRange(uvs);
+        mesh.Faces.Clear();
+        mesh.Faces.AddRange(faces);
+        mesh.FaceMaterialSlots.Clear();
+        mesh.FaceMaterialSlots.AddRange(slots);
+        return keptInner;
     }
 
     /// <summary>
