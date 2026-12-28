@@ -93,7 +93,7 @@ public static class Primitives
         float height = 1f, int segments = 24)
     {
         segments = Math.Max(3, segments);
-        var mesh = new MeshObject { Name = name, SmoothShading = true };
+        var mesh = new MeshObject { Name = name, SmoothShading = false };
         var h = height / 2f;
         // Side rings: bottom (y=-h), top (y=+h). Angle from +Z toward +X.
         for (var ring = 0; ring < 2; ring++)
