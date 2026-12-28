@@ -294,6 +294,7 @@ public sealed partial class MainWindow
         if (_tool == Tool.Select) SelectTool(Tool.Move);
         _extrudeSnapshot = _scene.Clone();
         _extrudeFacesBefore = new HashSet<int>(_selectedFaces);
+        _extrudeStartVertexCount = obj.Vertices.Count;
         Execute(() =>
         {
             var caps = MeshOps.ExtrudeFaces(obj, _selectedFaces, 0f);
@@ -313,6 +314,17 @@ public sealed partial class MainWindow
     {
         _extrudeDragMode = false;
         _extrudeSnapshot = null;
+        // Merge cap vertices that ended up at the same coordinates
+        // (e.g. adjacent faces extruded together) and drop the
+        // degenerate/duplicate faces that creates.
+        if (ActiveObject is { } obj)
+        {
+            var caps = MeshOps.MergeCoincidentCreated(obj,
+                _selectedFaces.ToList(), _extrudeStartVertexCount);
+            _selectedFaces.Clear();
+            foreach (var cap in caps) _selectedFaces.Add(cap);
+            RefreshAll();
+        }
         UpdateStatus("押し出しを確定しました。");
     }
 

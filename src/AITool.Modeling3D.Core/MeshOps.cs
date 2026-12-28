@@ -14,6 +14,7 @@ public static class MeshOps
         float distance)
     {
         var caps = new List<int>();
+        var startVertexCount = mesh.Vertices.Count;
         var selected = faceIndices.Where(i => i >= 0 && i < mesh.Faces.Count)
             .Distinct().OrderByDescending(i => i).ToList();
         foreach (var faceIndex in selected)
@@ -37,7 +38,11 @@ public static class MeshOps
             mesh.Faces[faceIndex] = newVerts;
             caps.Add(faceIndex);
         }
-        return caps;
+        // At distance 0 the caps sit on the original vertices and
+        // are about to be dragged, so merging is left to confirm.
+        return distance == 0
+            ? caps
+            : MergeCoincidentCreated(mesh, caps, startVertexCount);
     }
 
     private sealed record StripFace(int FaceIndex, (int A, int B) Entry,
@@ -2236,7 +2241,7 @@ public static class MeshOps
                 mesh.Faces[faceIndex] = newVerts;
                 inner.Add(faceIndex);
             }
-            return CleanupInset(mesh, inner, startVertexCount);
+            return MergeCoincidentCreated(mesh, inner, startVertexCount);
         }
 
         // Region inset: boundary edges belong to exactly one
@@ -2306,16 +2311,17 @@ public static class MeshOps
             inner.Add(faceIndex);
         }
         mesh.Faces.AddRange(rimFaces);
-        return CleanupInset(mesh, inner, startVertexCount);
+        return MergeCoincidentCreated(mesh, inner, startVertexCount);
     }
 
     /// <summary>
-    /// Merges inset-created vertices that land on the same
+    /// Merges newly created vertices (index >= startVertexCount)
+    /// that land on the same
     /// coordinates (each other or existing vertices), then drops
     /// faces that became degenerate or duplicates so no unneeded
     /// faces remain. Returns remapped inner face indices.
     /// </summary>
-    private static List<int> CleanupInset(MeshObject mesh,
+    public static List<int> MergeCoincidentCreated(MeshObject mesh,
         List<int> inner, int startVertexCount)
     {
         var innerFaces = inner
